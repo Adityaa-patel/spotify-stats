@@ -322,6 +322,21 @@ export function countLoved(discordId: string): number {
   return Number(row?.total ?? 0);
 }
 
+export function listLovedIds(discordId: string, limit = 500): Set<string> {
+  const rows = db
+    .prepare("SELECT track_id FROM loved WHERE discord_id = ? LIMIT ?")
+    .all(discordId, limit) as Array<{ track_id: unknown }>;
+  return new Set(rows.map((row) => String(row.track_id)));
+}
+
+export function isLoved(discordId: string, trackId: string): boolean {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM loved WHERE discord_id = ? AND track_id = ?")
+      .get(discordId, trackId)
+  );
+}
+
 export function addShout(targetId: string, authorId: string, message: string): void {
   db.prepare(
     "INSERT INTO shouts (target_id, author_id, message, created_at) VALUES (?, ?, ?, ?)"

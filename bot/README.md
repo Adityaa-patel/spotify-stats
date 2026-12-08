@@ -157,15 +157,22 @@ prefix. Do not run a public bot that way.
 
 ## Web social API
 
-The same server that handles the Spotify callback also serves a small read-only
-API for the web app:
+The same server that handles the Spotify callback also serves a small API for
+the web app:
 
 | Endpoint | |
 | --- | --- |
 | `GET /api/social/me?range=` | Linked profile, top items, history summary, social counts |
 | `GET /api/social/leaderboard?metric=` | Top linked users |
-| `GET /api/social/users` | Linked users available for comparisons |
+| `GET /api/social/users` | Linked users, follow state |
+| `GET /api/social/profile/:discordId?range=` | Any linked profile |
+| `GET /api/social/recent` | Recent tracks with loved state |
+| `GET /api/social/weekly` | This week's chart |
 | `GET /api/social/compare/:discordId?range=` | Shared artists, tracks and genres |
+| `POST /api/social/follow/:discordId` | Follow a user |
+| `POST /api/social/unfollow/:discordId` | Unfollow |
+| `POST /api/social/shout/:discordId` | Leave a shout (`{ "message": "…" }`) |
+| `POST /api/social/love` | Love a recent track (`{ "trackId": "…" }`) |
 
 Requests use the **web user's Spotify access token** as a bearer token. The bot
 verifies it against Spotify's `/me`, maps that Spotify id to the Discord link,
@@ -173,8 +180,8 @@ and returns only data for that account. The web token is hashed for a five-minut
 cache and is never stored.
 
 Only origins listed in `WEB_ORIGIN` receive CORS headers. The API is rate
-limited to 60 requests per minute per Spotify account. It is read-only; follows,
-shouts and settings still happen through Discord commands.
+limited to 60 requests per minute per Spotify account. Writes are limited to
+extends of the same social model as the Discord commands: follow, shout and love.
 
 ## Limits
 

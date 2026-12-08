@@ -2,20 +2,28 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { config } from "./config";
 import {
+  addLoved,
+  addShout,
   countLoved,
+  follow,
   followCounts,
   getPlays,
   getUser,
   getUserBySpotifyId,
+  insertPlays,
+  isFollowing,
   leaderboard,
+  listFollowing,
+  listLovedIds,
   listShouts,
   listUsers,
+  unfollow,
   type LeaderboardMetric,
 } from "./db";
-import { summarizeHistory } from "./history";
+import { summarizeHistory, weeklyChart } from "./history";
 import { compareTaste } from "./social";
 import { listeningAge, obscurity, topGenre } from "./stats";
-import { getTop } from "./spotify";
+import { getRecent, getTop, recentToPlayRows } from "./spotify";
 import type { Range, UserRow } from "./types";
 
 class ApiError extends Error {
@@ -38,7 +46,7 @@ function applyCors(request: IncomingMessage, response: ServerResponse): void {
   response.setHeader("Vary", "Origin");
   if (config.webOrigins.includes(origin)) {
     response.setHeader("Access-Control-Allow-Origin", origin);
-    response.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
     response.setHeader("Access-Control-Max-Age", "600");
   }
@@ -52,6 +60,28 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
     "referrer-policy": "no-referrer",
   });
   response.end(JSON.stringify(body));
+}
+
+async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 4096) throw new ApiError("Body is too large.", 413);
+    chunks.push(buffer);
+  }
+  if (!size) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new ApiError("Body must be a JSON object.", 400);
+    }
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError("Body is not valid JSON.", 400);
+  }
 }
 
 function hashToken(token: string): string {
@@ -135,10 +165,25 @@ async function profileFor(user: UserRow, range: Range) {
     hoursMilliseconds: summary.hoursMilliseconds,
     currentStreak: summary.currentStreak,
     longestStreak: summary.longestStreak,
+    peakHour: summary.peakHour,
+    lateNightPlays: summary.lateNightPlays,
     followers: counts.followers,
     following: counts.following,
     loved: countLoved(user.discordId),
     shouts,
+    albums: summary.albums.map((album) => ({
+      name: album.name,
+      artist: album.artist,
+      count: album.count,
+      image: album.image,
+    })),
+    onRepeat: summary.onRepeat
+      ? {
+          name: summary.onRepeat.play.name,
+          artist: summary.onRepeat.play.artist,
+          count: summary.onRepeat.count,
+        }
+      : null,
     topArtists: top.artists.slice(0, 5).map((artist) => ({
       name: artist.name,
       url: artist.url,
@@ -165,10 +210,6 @@ export async function handleSocialApi(
     response.end();
     return;
   }
-  if (request.method !== "GET") {
-    sendJson(response, 405, { error: "Use GET." });
-    return;
-  }
 
   try {
     const header = request.headers.authorization ?? "";
@@ -180,18 +221,18 @@ export async function handleSocialApi(
 
     const identity = await verifySpotifyToken(token);
     checkRate(identity.spotifyId);
+    const self = getUserBySpotifyId(identity.spotifyId);
 
-    if (url.pathname === "/api/social/me") {
-      const user = getUserBySpotifyId(identity.spotifyId);
-      if (!user) {
+    if (url.pathname === "/api/social/me" && request.method === "GET") {
+      if (!self) {
         sendJson(response, 200, { linked: false, spotifyName: identity.name });
         return;
       }
-      sendJson(response, 200, await profileFor(user, rangeFrom(url)));
+      sendJson(response, 200, { ...(await profileFor(self, rangeFrom(url))), isSelf: true });
       return;
     }
 
-    if (url.pathname === "/api/social/leaderboard") {
+    if (url.pathname === "/api/social/leaderboard" && request.method === "GET") {
       const metric = metricFrom(url);
       const rows = leaderboard(metric, 10).map((row) => ({
         name: getUser(row.discordId)?.displayName ?? "Unknown listener",
@@ -201,20 +242,132 @@ export async function handleSocialApi(
       return;
     }
 
-    if (url.pathname === "/api/social/users") {
+    if (url.pathname === "/api/social/users" && request.method === "GET") {
+      const following = new Set(self ? listFollowing(self.discordId) : []);
       const users = listUsers().map((user) => ({
         discordId: user.discordId,
         displayName: user.displayName,
+        following: following.has(user.discordId),
+        isSelf: Boolean(self && self.discordId === user.discordId),
       }));
       sendJson(response, 200, { users });
       return;
     }
 
-    if (url.pathname.startsWith("/api/social/compare/")) {
+    if (url.pathname.startsWith("/api/social/profile/") && request.method === "GET") {
+      const targetId = decodeURIComponent(url.pathname.slice("/api/social/profile/".length));
+      if (!targetId) throw new ApiError("Missing user id.", 400);
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      const target = getUser(targetId);
+      if (!target) throw new ApiError("That user is not linked.", 404);
+
+      const profile = await profileFor(target, rangeFrom(url));
+      sendJson(response, 200, {
+        ...profile,
+        isSelf: self.discordId === target.discordId,
+        isFollowing: isFollowing(self.discordId, target.discordId),
+      });
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/social/follow/") && request.method === "POST") {
+      const targetId = decodeURIComponent(url.pathname.slice("/api/social/follow/".length));
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      if (!targetId || targetId === self.discordId) throw new ApiError("Invalid follow target.", 400);
+      if (!getUser(targetId)) throw new ApiError("That user is not linked.", 404);
+      follow(self.discordId, targetId);
+      sendJson(response, 200, { following: true });
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/social/unfollow/") && request.method === "POST") {
+      const targetId = decodeURIComponent(url.pathname.slice("/api/social/unfollow/".length));
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      if (!targetId || targetId === self.discordId) throw new ApiError("Invalid follow target.", 400);
+      unfollow(self.discordId, targetId);
+      sendJson(response, 200, { following: false });
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/social/shout/") && request.method === "POST") {
+      const targetId = decodeURIComponent(url.pathname.slice("/api/social/shout/".length));
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      if (!targetId || targetId === self.discordId) throw new ApiError("Invalid shout target.", 400);
+      const target = getUser(targetId);
+      if (!target) throw new ApiError("That user is not linked.", 404);
+
+      const body = await readJson(request);
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      if (!message || message.length > 140) {
+        throw new ApiError("Message must be between 1 and 140 characters.", 400);
+      }
+      addShout(targetId, self.discordId, message);
+      sendJson(response, 200, { ok: true });
+      return;
+    }
+
+    if (url.pathname === "/api/social/weekly" && request.method === "GET") {
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      try {
+        const recent = await getRecent(self.discordId);
+        insertPlays(self.discordId, recentToPlayRows(recent));
+      } catch {
+        /* keep the stored chart */
+      }
+      sendJson(response, 200, { chart: weeklyChart(getPlays(self.discordId)) });
+      return;
+    }
+
+    if (url.pathname === "/api/social/recent" && request.method === "GET") {
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      const recent = await getRecent(self.discordId);
+      insertPlays(self.discordId, recentToPlayRows(recent));
+      const loved = listLovedIds(self.discordId);
+      sendJson(response, 200, {
+        recent: recent.map(({ track, playedAt }) => ({
+          playedAt,
+          loved: loved.has(track.id),
+          track: {
+            id: track.id,
+            name: track.name,
+            artist: track.artist,
+            album: track.album,
+            image: track.image,
+            url: track.url,
+            durationMs: track.durationMs,
+            releaseYear: track.releaseYear,
+          },
+        })),
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/social/love" && request.method === "POST") {
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      const body = await readJson(request);
+      const trackId = typeof body.trackId === "string" ? body.trackId : "";
+      if (!trackId) throw new ApiError("Missing trackId.", 400);
+
+      const recent = await getRecent(self.discordId);
+      const match = recent.find((entry) => entry.track.id === trackId);
+      if (!match) throw new ApiError("That track is not in your recent plays.", 404);
+
+      addLoved(self.discordId, {
+        trackId: match.track.id,
+        name: match.track.name,
+        artist: match.track.artist,
+        album: match.track.album,
+        image: match.track.image,
+        url: match.track.url,
+      });
+      sendJson(response, 200, { loved: true });
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/social/compare/") && request.method === "GET") {
       const targetId = decodeURIComponent(url.pathname.slice("/api/social/compare/".length));
       if (!targetId) throw new ApiError("Missing user id.", 400);
 
-      const self = getUserBySpotifyId(identity.spotifyId);
       if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
       const target = getUser(targetId);
       if (!target) throw new ApiError("That user is not linked.", 404);
