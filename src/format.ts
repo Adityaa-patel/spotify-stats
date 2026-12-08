@@ -32,3 +32,7 @@ export function discordRelative(timestamp: number): string {
 export function discordShortDate(timestamp: number): string {
   return `<t:${Math.floor(timestamp / 1000)}:d>`;
 }
+
+export function formatHour(hour: number): string {
+  return new Intl.DateTimeFormat("en", { hour: "numeric" }).format(new Date(2024, 0, 1, hour));
+}
