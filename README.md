@@ -19,6 +19,19 @@ privileged intents.
 | `/recent` | Last plays |
 | `/history [range]` | Scrobbles, hours, streaks, top albums, on repeat, discoveries |
 | `/nowplaying` | The last track Spotify reported |
+| `/love` | Save the last played track to loved tracks |
+| `/loved [user]` | Loved tracks |
+| `/weekly` | Last 7 days compared with the week before |
+| `/profile [user]` | Profile, top items, followers and shouts |
+| `/compare user` | Taste compatibility percentage |
+| `/follow user` | Follow someone's listening |
+| `/unfollow user` | Stop following |
+| `/following` / `/followers` | Social graph lists |
+| `/leaderboard [metric]` | Top listeners across the bot |
+| `/neighbours` | People you follow with the closest taste |
+| `/shout user message:…` | Public note on someone's profile |
+| `/clearshouts confirm:true` | Delete shouts left on your profile |
+| `/recommend` | New artists from your top genre |
 | `/demo [range]` | Preview everything with generated sample data |
 | `/privacy` | What is stored and how to delete it |
 | `/help` | Command list |
@@ -27,6 +40,32 @@ Results are ephemeral (only you see them) by default. Add `public:true` to post
 one in the channel.
 
 Ranges are `4 weeks`, `6 months`, or `all time`.
+
+## Social
+
+There is a small Last.fm-ish layer on top of the stats:
+
+- **Loved tracks** work like Last.fm loves: `/love` saves whatever played last,
+  `/loved` lists them.
+- **Follows** are one-way. `/follow`, `/unfollow`, `/following`, `/followers`.
+- **Profiles** show top artist and track, scrobbles, listening time, streak,
+  follower counts, loved count and the latest shouts.
+- **Compatibility** compares two users’ top artists, tracks and genres. 100%
+  means the same rotation.
+- **Neighbours** ranks the people in your follow graph by that compatibility
+  score. If you follow nobody, it falls back to six other linked users.
+- **Leaderboard** ranks linked users by scrobbles, listening time or loved
+  tracks. It is bot-wide, not per server, because the bot has no member intent.
+- **Shouts** are short public notes left on a profile with `/shout`. They are
+  visible in `/profile`, limited to 140 characters and capped at 50 per profile.
+  `/clearshouts confirm:true` deletes the ones on your own profile.
+- **Weekly** shows the last 7 days and the change from the week before.
+- **Recommendations** search Spotify for artists in your top genre and hide the
+  ones already in your top artists.
+
+Social commands read stats live from Spotify, so both people need a linked
+account. Results are ephemeral unless `public:true` is passed; `/shout` is
+public by design.
 
 ## Discord setup
 
@@ -107,9 +146,13 @@ prefix. Do not run a public bot that way.
 - Tokens and play history are stored per Discord user id in SQLite.
 - History is built from Spotify's `recently-played` endpoint, which only returns
   the last 50 plays. It grows as people use the bot.
-- `/unlink confirm:true` deletes tokens and plays for that Discord account.
+- Social state is stored as well: follows, loved tracks and shouts. Linking a
+  different Spotify account clears the previous plays.
+- `/unlink confirm:true` deletes tokens, plays, follows, loved tracks and shouts
+  for that Discord account. `/clearshouts` clears shouts on your profile only.
 - `/privacy` repeats this in Discord.
-- Nothing is posted to a channel unless `public:true` is passed.
+- Nothing is posted to a channel unless `public:true` is passed, except
+  `/shout`, which is public by design.
 
 ## Limits
 
@@ -144,6 +187,7 @@ src/
   embeds.ts     Discord embeds
   history.ts    scrobbles, streaks, albums
   stats.ts      genre, age, obscurity
+  social.ts     compatibility scoring
   demo.ts       generated sample data
 ```
 

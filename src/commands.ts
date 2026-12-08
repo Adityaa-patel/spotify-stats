@@ -4,22 +4,51 @@ import {
   ButtonStyle,
   EmbedBuilder,
   SlashCommandBuilder,
+  escapeMarkdown,
   type ChatInputCommandInteraction,
   type SlashCommandOptionsOnlyBuilder,
 } from "discord.js";
 import { spotifyConfigured } from "./config";
-import { deleteUser, getPlays, getUser, insertPlays } from "./db";
+import {
+  addLoved,
+  addShout,
+  clearShouts,
+  countLoved,
+  deleteUser,
+  follow,
+  followCounts,
+  getPlays,
+  getUser,
+  insertPlays,
+  isFollowing,
+  leaderboard,
+  listLoved,
+  listShouts,
+  listFollowing,
+  listFollowers,
+  listUsers,
+  unfollow,
+  type LeaderboardMetric,
+} from "./db";
 import { buildDemo } from "./demo";
 import {
+  compareEmbed,
   errorEmbed,
   historyEmbed,
+  leaderboardEmbed,
+  lovedEmbed,
   nowPlayingEmbed,
+  profileEmbed,
   recentEmbed,
+  recommendEmbed,
+  shoutEmbed,
   statsEmbed,
   topArtistsEmbed,
   topTracksEmbed,
+  weeklyEmbed,
 } from "./embeds";
-import { summarizeHistory } from "./history";
+import { summarizeHistory, weeklyChart } from "./history";
+import { compareTaste, tasteLabel } from "./social";
 import { listeningAge, obscurity, topGenre } from "./stats";
 import {
   buildAuthorizeUrl,
@@ -28,6 +57,7 @@ import {
   getTop,
   NotLinkedError,
   recentToPlayRows,
+  searchArtists,
   SpotifyApiError,
 } from "./spotify";
 import type { Range } from "./types";
@@ -118,6 +148,111 @@ export const commandData = [
           .setRequired(false)
       )
   ),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("weekly")
+      .setDescription("Your last 7 days, compared with the week before")
+  ),
+  new SlashCommandBuilder()
+    .setName("love")
+    .setDescription("Save your last played track to loved tracks"),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("loved")
+      .setDescription("Loved tracks")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Whose loved tracks").setRequired(false)
+      )
+  ),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("profile")
+      .setDescription("Listening profile, followers and shouts")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Whose profile").setRequired(false)
+      )
+      .addStringOption((option) =>
+        option
+          .setName("range")
+          .setDescription("Time range")
+          .addChoices(...RANGE_CHOICES)
+          .setRequired(false)
+      )
+  ),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("compare")
+      .setDescription("Compare your taste with someone else")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Who to compare with").setRequired(true)
+      )
+      .addStringOption((option) =>
+        option
+          .setName("range")
+          .setDescription("Time range")
+          .addChoices(...RANGE_CHOICES)
+          .setRequired(false)
+      )
+  ),
+  new SlashCommandBuilder()
+    .setName("follow")
+    .setDescription("Follow someone's listening")
+    .addUserOption((option) =>
+      option.setName("user").setDescription("Who to follow").setRequired(true)
+    ),
+  new SlashCommandBuilder()
+    .setName("unfollow")
+    .setDescription("Stop following someone")
+    .addUserOption((option) =>
+      option.setName("user").setDescription("Who to unfollow").setRequired(true)
+    ),
+  new SlashCommandBuilder().setName("following").setDescription("People you follow"),
+  new SlashCommandBuilder().setName("followers").setDescription("People following you"),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("leaderboard")
+      .setDescription("Top listeners across the bot")
+      .addStringOption((option) =>
+        option
+          .setName("metric")
+          .setDescription("What to rank by")
+          .setRequired(false)
+          .addChoices(
+            { name: "Scrobbles", value: "scrobbles" },
+            { name: "Listening time", value: "hours" },
+            { name: "Loved tracks", value: "loved" }
+          )
+      )
+  ),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("neighbours")
+      .setDescription("People you follow with the closest taste")
+  ),
+  new SlashCommandBuilder()
+    .setName("shout")
+    .setDescription("Leave a short public message on someone's profile")
+    .addUserOption((option) =>
+      option.setName("user").setDescription("Who to shout at").setRequired(true)
+    )
+    .addStringOption((option) =>
+      option
+        .setName("message")
+        .setDescription("Up to 140 characters")
+        .setRequired(true)
+        .setMaxLength(140)
+    ),
+  new SlashCommandBuilder()
+    .setName("clearshouts")
+    .setDescription("Delete all shouts left on your profile")
+    .addBooleanOption((option) =>
+      option.setName("confirm").setDescription("Set to true to confirm").setRequired(true)
+    ),
+  PUBLIC_OPTION(
+    new SlashCommandBuilder()
+      .setName("recommend")
+      .setDescription("New artists based on your top genre")
+  ),
   new SlashCommandBuilder()
     .setName("privacy")
     .setDescription("What this bot stores"),
@@ -168,6 +303,28 @@ async function requireSpotify(): Promise<void> {
   }
 }
 
+function ensureLinked(discordId: string, who: "you" | "that user" = "you") {
+  const user = getUser(discordId);
+  if (!user) {
+    throw new NotLinkedError(
+      who === "you"
+        ? "Link your Spotify account first with /link."
+        : "That user has not linked Spotify yet."
+    );
+  }
+  return user;
+}
+
+function targetUserId(interaction: ChatInputCommandInteraction, required = false): string | null {
+  const user = interaction.options.getUser("user", required);
+  if (user?.bot) throw new Error("Bots do not have listening stats.");
+  return user?.id ?? null;
+}
+
+function displayName(discordId: string): string {
+  return getUser(discordId)?.displayName ?? "Unknown listener";
+}
+
 export async function handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
   const discordId = interaction.user.id;
   const key = `${discordId}:${interaction.commandName}`;
@@ -197,12 +354,23 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
               .setDescription(
                 [
                   "`/link` connect Spotify",
-                  "`/unlink confirm:true` remove your account and history",
+                  "`/unlink confirm:true` remove your account, social graph and history",
                   "`/stats [range]` summary",
                   "`/top kind:<tracks|artists> [range]` top lists",
                   "`/recent` last plays",
-                  "`/history [range]` scrobbles, streaks and albums",
+                  "`/history [range]` scrobbles, streaks, albums and clock",
+                  "`/weekly` last 7 days vs the week before",
                   "`/nowplaying` last played track",
+                  "`/love` love the last played track",
+                  "`/loved [user]` loved tracks",
+                  "`/profile [user]` profile, followers and shouts",
+                  "`/compare user` taste compatibility",
+                  "`/follow user` · `/unfollow user` · `/following` · `/followers`",
+                  "`/neighbours` followed people with the closest taste",
+                  "`/leaderboard [metric]` top listeners",
+                  "`/shout user message:…` leave a public note on a profile",
+                  "`/clearshouts confirm:true` delete shouts on your profile",
+                  "`/recommend` artists from your top genre",
                   "`/demo` sample data",
                   "`/privacy` what is stored",
                 ].join("\n")
@@ -223,9 +391,13 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
               .setDescription(
                 [
                   "Spotify tokens are stored in the bot's SQLite database, encrypted when TOKEN_KEY is set.",
-                  "Recent plays are stored locally so the history view works over multiple sessions.",
-                  "`/unlink confirm:true` deletes the tokens and all stored plays for your Discord account.",
-                  "Nothing is posted publicly unless you pass `public:true`.",
+                  "Recent plays are stored locally so charts and history survive between sessions.",
+                  "Linking a different Spotify account clears the previous plays instead of mixing them.",
+                  "Social data is stored too: who you follow, your loved tracks, and shouts on profiles.",
+                  "Your profile, top items and compatibility are visible to other users through social commands.",
+                  "`/unlink confirm:true` deletes tokens, plays, follows, loved tracks and shouts for your Discord account.",
+                  "`/clearshouts` deletes shouts other people left on your profile.",
+                  "Nothing is posted publicly unless you pass `public:true`, except `/shout`, which is public by design.",
                 ].join("\n")
               ),
           ],
@@ -382,6 +554,274 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
         const recent = await getRecent(discordId);
         insertPlays(discordId, recentToPlayRows(recent));
         await interaction.editReply({ embeds: [nowPlayingEmbed(recent[0])] });
+        return;
+      }
+
+      case "weekly": {
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        const user = ensureLinked(discordId);
+        try {
+          const recent = await getRecent(discordId);
+          insertPlays(discordId, recentToPlayRows(recent));
+        } catch {
+          /* keep stored history */
+        }
+        const chart = weeklyChart(getPlays(discordId));
+        await interaction.editReply({ embeds: [weeklyEmbed(user.displayName, chart)] });
+        return;
+      }
+
+      case "love": {
+        await interaction.deferReply({ ephemeral: true });
+        ensureLinked(discordId);
+        const recent = await getRecent(discordId);
+        const track = recent[0]?.track;
+        if (!track) throw new Error("Spotify returned no recent track to love.");
+        addLoved(discordId, {
+          trackId: track.id,
+          name: track.name,
+          artist: track.artist,
+          album: track.album,
+          image: track.image,
+          url: track.url,
+        });
+        await interaction.editReply({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(0xf778ba)
+              .setDescription(`Loved **${escapeMarkdown(track.name)}** by ${escapeMarkdown(track.artist)}.`),
+          ],
+        });
+        return;
+      }
+
+      case "loved": {
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        const target = targetUserId(interaction) ?? discordId;
+        const user = ensureLinked(target, target === discordId ? "you" : "that user");
+        const tracks = listLoved(target, 10);
+        await interaction.editReply({ embeds: [lovedEmbed(user.displayName, tracks)] });
+        return;
+      }
+
+      case "profile": {
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        const target = targetUserId(interaction) ?? discordId;
+        const user = ensureLinked(target, target === discordId ? "you" : "that user");
+        const range = rangeOf(interaction);
+        let top: Awaited<ReturnType<typeof getTop>> = { tracks: [], artists: [] };
+        try {
+          top = await getTop(target, range);
+        } catch {
+          /* show history and social data even if their tokens failed */
+        }
+        const summary = summarizeHistory(getPlays(target), range);
+        const counts = followCounts(target);
+        const shouts = listShouts(target, 3).map((shout) => ({
+          authorName: displayName(shout.authorId),
+          message: shout.message,
+          createdAt: shout.createdAt,
+        }));
+
+        await interaction.editReply({
+          embeds: [
+            profileEmbed({
+              name: user.displayName,
+              range,
+              topArtist: top.artists[0]?.name ?? "n/a",
+              topTrack: top.tracks[0]?.name ?? "n/a",
+              genre: topGenre(top.artists),
+              plays: summary.plays,
+              hoursMilliseconds: summary.hoursMilliseconds,
+              streak: summary.currentStreak,
+              followers: counts.followers,
+              following: counts.following,
+              loved: countLoved(target),
+              shouts,
+            }),
+          ],
+        });
+        return;
+      }
+
+      case "compare": {
+        const target = targetUserId(interaction, true) as string;
+        if (target === discordId) throw new Error("Pick someone other than yourself.");
+        const selfUser = ensureLinked(discordId);
+        const otherUser = ensureLinked(target, "that user");
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        const range = rangeOf(interaction);
+        const [selfTop, otherTop] = await Promise.all([
+          getTop(discordId, range),
+          getTop(target, range),
+        ]);
+        const result = compareTaste(
+          { artists: selfTop.artists, tracks: selfTop.tracks },
+          { artists: otherTop.artists, tracks: otherTop.tracks }
+        );
+        await interaction.editReply({
+          embeds: [compareEmbed(selfUser.displayName, otherUser.displayName, result, range)],
+        });
+        return;
+      }
+
+      case "follow": {
+        const target = targetUserId(interaction, true) as string;
+        if (target === discordId) throw new Error("You cannot follow yourself.");
+        ensureLinked(discordId);
+        ensureLinked(target, "that user");
+        if (isFollowing(discordId, target)) {
+          await interaction.reply({ content: "You already follow them.", ephemeral: true });
+          return;
+        }
+        follow(discordId, target);
+        await interaction.reply({
+          content: `Following **${escapeMarkdown(displayName(target))}**.`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      case "unfollow": {
+        const target = targetUserId(interaction, true) as string;
+        unfollow(discordId, target);
+        await interaction.reply({
+          content: `Unfollowed **${escapeMarkdown(displayName(target))}**.`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      case "following":
+      case "followers": {
+        const ids = interaction.commandName === "following" ? listFollowing(discordId) : listFollowers(discordId);
+        const lines = ids.slice(0, 30).map((id) => `• ${displayName(id)}`);
+        await interaction.reply({
+          content: lines.length
+            ? `${interaction.commandName === "following" ? "Following" : "Followers"} (${ids.length})\n${lines.join("\n")}`
+            : "Nobody yet.",
+          ephemeral: true,
+          allowedMentions: { parse: [] },
+        });
+        return;
+      }
+
+      case "leaderboard": {
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        const metric = (interaction.options.getString("metric") as LeaderboardMetric | null) ?? "scrobbles";
+        const rows = leaderboard(metric, 10).map((row) => ({
+          name: displayName(row.discordId),
+          value: row.value,
+        }));
+        await interaction.editReply({ embeds: [leaderboardEmbed(metric, rows)] });
+        return;
+      }
+
+      case "neighbours": {
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        ensureLinked(discordId);
+        let candidates = [...new Set([...listFollowing(discordId), ...listFollowers(discordId)])]
+          .filter((id) => id !== discordId && getUser(id))
+          .slice(0, 8);
+
+        if (!candidates.length) {
+          candidates = listUsers()
+            .map((user) => user.discordId)
+            .filter((id) => id !== discordId)
+            .slice(0, 6);
+        }
+        if (!candidates.length) {
+          throw new Error("Nobody else has linked Spotify yet.");
+        }
+
+        const selfTop = await getTop(discordId, "medium_term");
+        const matches: Array<{ name: string; score: number; shared: string }> = [];
+        for (const id of candidates) {
+          try {
+            const otherTop = await getTop(id, "medium_term");
+            const result = compareTaste(
+              { artists: selfTop.artists, tracks: selfTop.tracks },
+              { artists: otherTop.artists, tracks: otherTop.tracks }
+            );
+            matches.push({
+              name: displayName(id),
+              score: result.score,
+              shared: result.sharedArtists.slice(0, 2).join(", "),
+            });
+          } catch {
+            /* skip users whose tokens fail */
+          }
+        }
+        matches.sort((a, b) => b.score - a.score);
+
+        await interaction.editReply({
+          embeds: [
+            new EmbedBuilder()
+              .setTitle("Closest taste")
+              .setDescription(
+                matches.length
+                  ? matches
+                      .slice(0, 5)
+                      .map(
+                        (match, index) =>
+                          `**${index + 1}. ${escapeMarkdown(match.name)} · ${match.score}%** · ${tasteLabel(match.score)}${
+                            match.shared ? `\n${escapeMarkdown(match.shared)}` : ""
+                          }`
+                      )
+                      .join("\n\n")
+                  : "Could not compare with anyone in your follow graph."
+              )
+              .setColor(0xb7f0a1)
+              .setFooter({ text: "Uses your 6-month top artists and tracks" }),
+          ],
+        });
+        return;
+      }
+
+      case "shout": {
+        const target = targetUserId(interaction, true) as string;
+        if (target === discordId) throw new Error("You cannot shout at yourself.");
+        ensureLinked(discordId);
+        const targetUser = ensureLinked(target, "that user");
+        const message = interaction.options.getString("message", true).trim();
+        if (!message) throw new Error("Write a message first.");
+        addShout(target, discordId, message);
+        await interaction.reply({
+          embeds: [shoutEmbed(displayName(discordId), targetUser.displayName, message)],
+          allowedMentions: { parse: [] },
+        });
+        return;
+      }
+
+      case "clearshouts": {
+        const confirm = interaction.options.getBoolean("confirm") ?? false;
+        if (!confirm) {
+          await interaction.reply({
+            content: "Pass `confirm:true` to delete the shouts on your profile.",
+            ephemeral: true,
+          });
+          return;
+        }
+        ensureLinked(discordId);
+        const removed = clearShouts(discordId);
+        await interaction.reply({
+          content: removed ? `Deleted ${removed} shout${removed === 1 ? "" : "s"} from your profile.` : "Your profile has no shouts.",
+          ephemeral: true,
+        });
+        return;
+      }
+
+      case "recommend": {
+        await interaction.deferReply({ ephemeral: !isPublic(interaction) });
+        ensureLinked(discordId);
+        const top = await getTop(discordId, "medium_term");
+        const genre = topGenre(top.artists);
+        if (genre === "n/a") throw new Error("Spotify did not return genre tags for your top artists.");
+        const known = new Set(top.artists.map((artist) => artist.id));
+        const artists = (await searchArtists(discordId, `genre:"${genre}"`, 12))
+          .filter((artist) => !known.has(artist.id))
+          .slice(0, 5);
+        await interaction.editReply({ embeds: [recommendEmbed(genre, artists)] });
         return;
       }
 
