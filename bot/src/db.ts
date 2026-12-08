@@ -37,6 +37,7 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_plays_user_time ON plays(discord_id, played_at DESC);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_spotify ON users(spotify_id);
 
   CREATE TABLE IF NOT EXISTS follows (
     follower_id TEXT NOT NULL,
