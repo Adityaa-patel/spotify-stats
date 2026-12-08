@@ -85,6 +85,13 @@ export function getUser(discordId: string): UserRow | null {
   return row ? userFromRow(row) : null;
 }
 
+export function getUserBySpotifyId(spotifyId: string): UserRow | null {
+  const row = db
+    .prepare("SELECT * FROM users WHERE spotify_id = ?")
+    .get(spotifyId) as Record<string, unknown> | undefined;
+  return row ? userFromRow(row) : null;
+}
+
 export function upsertUser(
   discordId: string,
   spotifyId: string,

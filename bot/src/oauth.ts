@@ -1,4 +1,5 @@
 import { createServer, type Server } from "node:http";
+import { handleSocialApi } from "./api";
 import { config, spotifyConfigured } from "./config";
 import { completeLink, SpotifyApiError } from "./spotify";
 
@@ -57,6 +58,11 @@ export function startServer(): Server {
 
     if (url.pathname === "/health") {
       send(200, "application/json", JSON.stringify({ ok: true, spotify: spotifyConfigured() }));
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/social/")) {
+      void handleSocialApi(request, response, url);
       return;
     }
 

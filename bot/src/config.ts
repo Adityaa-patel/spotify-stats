@@ -31,6 +31,10 @@ export const config = {
   spotifyClientId: optional("SPOTIFY_CLIENT_ID"),
   spotifyClientSecret: optional("SPOTIFY_CLIENT_SECRET"),
   publicBaseUrl,
+  webOrigins: optional("WEB_ORIGIN")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
   port: integer("PORT", 8791),
   dbPath: path.resolve(optional("DB_PATH") || "./data/bot.db"),
   tokenKey: optional("TOKEN_KEY") || null,

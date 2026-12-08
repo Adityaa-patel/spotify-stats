@@ -131,6 +131,7 @@ is in `./data`.
 | `DISCORD_GUILD_ID` | Optional; register commands in one guild immediately. |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | Required for live mode. |
 | `PUBLIC_BASE_URL` | Public HTTPS origin, no trailing slash. |
+| `WEB_ORIGIN` | Comma-separated web origins allowed to call the social API. |
 | `PORT` | Callback/health server port, default `8791`. |
 | `DB_PATH` | SQLite path, default `./data/bot.db`. |
 | `TOKEN_KEY` | Encrypts stored Spotify tokens with AES-256-GCM. Strongly recommended. |
@@ -153,6 +154,27 @@ prefix. Do not run a public bot that way.
 - `/privacy` repeats this in Discord.
 - Nothing is posted to a channel unless `public:true` is passed, except
   `/shout`, which is public by design.
+
+## Web social API
+
+The same server that handles the Spotify callback also serves a small read-only
+API for the web app:
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/social/me?range=` | Linked profile, top items, history summary, social counts |
+| `GET /api/social/leaderboard?metric=` | Top linked users |
+| `GET /api/social/users` | Linked users available for comparisons |
+| `GET /api/social/compare/:discordId?range=` | Shared artists, tracks and genres |
+
+Requests use the **web user's Spotify access token** as a bearer token. The bot
+verifies it against Spotify's `/me`, maps that Spotify id to the Discord link,
+and returns only data for that account. The web token is hashed for a five-minute
+cache and is never stored.
+
+Only origins listed in `WEB_ORIGIN` receive CORS headers. The API is rate
+limited to 60 requests per minute per Spotify account. It is read-only; follows,
+shouts and settings still happen through Discord commands.
 
 ## Limits
 
