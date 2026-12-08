@@ -62,6 +62,11 @@ bot verifies that token against Spotify, maps it to the linked Discord profile,
 and returns only that account's data. If the Spotify account is not linked in
 Discord, the tab tells you to run `/link` rather than failing silently.
 
+From the Social tab you can also follow and unfollow linked users, open their
+profiles, leave shouts, love recent tracks, switch the leaderboard metric, and
+compare taste. Those writes use the same Spotify-token authentication and are
+covered by the bot's CORS and rate limits.
+
 ## Live mode
 
 1. Create an app at <https://developer.spotify.com/dashboard>.

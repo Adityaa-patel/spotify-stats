@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { Dataset, Range } from "../types";
 import { RANGE_LABEL, formatListeningTime, formatNumber } from "../lib/format";
 import { getAccessToken } from "../lib/spotify";
@@ -6,14 +6,25 @@ import {
   botApiConfigured,
   fetchComparison,
   fetchLeaderboard,
+  fetchRecent,
   fetchSocialMe,
   fetchSocialUsers,
+  fetchUserProfile,
+  fetchWeekly,
+  followUser,
+  loveTrack,
+  sendShout,
   SocialApiError,
   tasteLabel,
+  unfollowUser,
   type Comparison,
+  type LeaderboardMetric,
   type LeaderboardRow,
+  type RecentPlay,
   type SocialMe,
+  type SocialProfile,
   type SocialUser,
+  type WeeklyChart,
 } from "../lib/social";
 import { Artwork } from "./Artwork";
 import { EmptyState } from "./EmptyState";
@@ -33,14 +44,26 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
   );
 }
 
+function leaderboardValue(metric: LeaderboardMetric, value: number): string {
+  return metric === "hours" ? formatListeningTime(value) : formatNumber(value);
+}
+
 export function Social({ dataset, range }: SocialProps) {
   const configured = botApiConfigured();
   const [me, setMe] = useState<SocialMe | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [board, setBoard] = useState<LeaderboardRow[]>([]);
+  const [metric, setMetric] = useState<LeaderboardMetric>("scrobbles");
   const [users, setUsers] = useState<SocialUser[]>([]);
+  const [recent, setRecent] = useState<RecentPlay[]>([]);
+  const [weekly, setWeekly] = useState<WeeklyChart | null>(null);
   const [target, setTarget] = useState("");
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [viewed, setViewed] = useState<SocialProfile | null>(null);
+  const [viewedLoading, setViewedLoading] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [shout, setShout] = useState("");
+  const [shoutBusy, setShoutBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,18 +84,25 @@ export function Social({ dataset, range }: SocialProps) {
         setMe(profile);
         setTarget("");
         setComparison(null);
+        setViewed(null);
 
         if (profile.linked) {
-          const [leaderboard, linkedUsers] = await Promise.all([
-            fetchLeaderboard(access),
+          const [leaderboard, linkedUsers, recentPlays, chart] = await Promise.all([
+            fetchLeaderboard(access, metric),
             fetchSocialUsers(access),
+            fetchRecent(access),
+            fetchWeekly(access),
           ]);
           if (!active) return;
           setBoard(leaderboard.rows);
           setUsers(linkedUsers.users.filter((user) => user.discordId !== profile.discordId));
+          setRecent(recentPlays.recent);
+          setWeekly(chart.chart);
         } else {
           setBoard([]);
           setUsers([]);
+          setRecent([]);
+          setWeekly(null);
         }
       } catch (caught) {
         if (!active) return;
@@ -90,7 +120,7 @@ export function Social({ dataset, range }: SocialProps) {
     return () => {
       active = false;
     };
-  }, [configured, dataset.mode, range, reload]);
+  }, [configured, dataset.mode, dataset.user.id, range, metric, reload]);
 
   async function compare() {
     if (!token || !target) return;
@@ -102,6 +132,72 @@ export function Social({ dataset, range }: SocialProps) {
       setError(caught instanceof Error ? caught.message : "Comparison failed.");
     } finally {
       setComparing(false);
+    }
+  }
+
+  async function openProfile(discordId: string) {
+    if (!token) return;
+    setViewedLoading(true);
+    setError(null);
+    try {
+      setViewed(await fetchUserProfile(token, discordId, range));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load that profile.");
+    } finally {
+      setViewedLoading(false);
+    }
+  }
+
+  async function toggleFollow(user: SocialUser) {
+    if (!token) return;
+    setFollowBusy(true);
+    setError(null);
+    try {
+      const result = user.following
+        ? await unfollowUser(token, user.discordId)
+        : await followUser(token, user.discordId);
+      setUsers((current) =>
+        current.map((item) =>
+          item.discordId === user.discordId ? { ...item, following: result.following } : item
+        )
+      );
+      if (viewed?.discordId === user.discordId) {
+        setViewed({ ...viewed, isFollowing: result.following });
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not update the follow.");
+    } finally {
+      setFollowBusy(false);
+    }
+  }
+
+  async function love(item: RecentPlay) {
+    if (!token || item.loved) return;
+    try {
+      await loveTrack(token, item.track.id);
+      setRecent((current) =>
+        current.map((entry) =>
+          entry.track.id === item.track.id ? { ...entry, loved: true } : entry
+        )
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not love that track.");
+    }
+  }
+
+  async function submitShout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !viewed || !shout.trim()) return;
+    setShoutBusy(true);
+    setError(null);
+    try {
+      await sendShout(token, viewed.discordId, shout.trim());
+      setShout("");
+      setViewed(await fetchUserProfile(token, viewed.discordId, range));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not leave the shout.");
+    } finally {
+      setShoutBusy(false);
     }
   }
 
@@ -133,7 +229,11 @@ export function Social({ dataset, range }: SocialProps) {
         <div role="alert" className="rounded-xl border border-red-400/25 bg-red-400/[0.06] px-4 py-3 text-[12px] text-red-100">
           {error}
         </div>
-        <button type="button" onClick={() => setReload((value) => value + 1)} className="self-start rounded-full border border-line px-4 py-2 text-xs text-paper">
+        <button
+          type="button"
+          onClick={() => setReload((value) => value + 1)}
+          className="self-start rounded-full border border-line px-4 py-2 text-xs text-paper"
+        >
           Try again
         </button>
       </div>
@@ -150,7 +250,7 @@ export function Social({ dataset, range }: SocialProps) {
           hint="In Discord, run /link and sign in with this same Spotify account. Then reload this page. The bot and the web app share the Spotify identity, not a separate login."
         />
         <p className="text-center font-mono text-[10px] uppercase tracking-[0.14em] text-dim">
-          Discord user · {me.spotifyName}
+          Spotify account · {me.spotifyName}
         </p>
       </div>
     );
@@ -158,6 +258,10 @@ export function Social({ dataset, range }: SocialProps) {
 
   const profile = me;
   const comparisonLabel = comparison ? tasteLabel(comparison.score) : "";
+  const deltaLabel =
+    weekly?.delta === null || weekly?.delta === undefined
+      ? "no previous week"
+      : `${weekly.delta >= 0 ? "+" : ""}${Math.round(weekly.delta * 100)}% vs last week`;
 
   return (
     <div className="flex flex-col gap-5">
@@ -229,6 +333,14 @@ export function Social({ dataset, range }: SocialProps) {
               </a>
             ))}
           </div>
+          {profile.albums.length > 0 && (
+            <div className="mt-4 border-t border-line pt-3">
+              <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim">Top albums</p>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
+                {profile.albums.map((album) => `${album.name} (${album.count})`).join(" · ")}
+              </p>
+            </div>
+          )}
         </section>
 
         <section className="panel p-5" aria-labelledby="social-leaderboard">
@@ -236,7 +348,16 @@ export function Social({ dataset, range }: SocialProps) {
             <h2 id="social-leaderboard" className="text-sm font-medium text-paper">
               Leaderboard
             </h2>
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-dim">scrobbles</span>
+            <select
+              value={metric}
+              onChange={(event) => setMetric(event.target.value as LeaderboardMetric)}
+              aria-label="Leaderboard metric"
+              className="rounded-md border border-line bg-ink/70 px-2 py-1 font-mono text-[10px] text-muted"
+            >
+              <option value="scrobbles">scrobbles</option>
+              <option value="hours">hours</option>
+              <option value="loved">loved</option>
+            </select>
           </div>
           <ol className="flex flex-col gap-2">
             {board.map((row, index) => (
@@ -246,12 +367,133 @@ export function Social({ dataset, range }: SocialProps) {
                   {row.name}
                 </span>
                 <span className="font-mono text-[10.5px] tabular-nums text-muted">
-                  {formatNumber(row.value)}
+                  {leaderboardValue(metric, row.value)}
                 </span>
               </li>
             ))}
             {!board.length && <li className="text-[11px] text-muted">Nobody has plays yet.</li>}
           </ol>
+        </section>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <section className="panel p-5" aria-labelledby="social-people">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 id="social-people" className="text-sm font-medium text-paper">
+              People
+            </h2>
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-dim">
+              {users.length} linked
+            </span>
+          </div>
+          {users.length ? (
+            <ul className="flex flex-col gap-3">
+              {users.map((user) => (
+                <li key={user.discordId} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[12px] text-paper">{user.displayName}</span>
+                  <button
+                    type="button"
+                    onClick={() => void openProfile(user.discordId)}
+                    className="rounded border border-line px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted hover:text-paper"
+                  >
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleFollow(user)}
+                    disabled={followBusy}
+                    className="rounded border border-line px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted hover:text-paper disabled:opacity-50"
+                  >
+                    {user.following ? "Unfollow" : "Follow"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[11.5px] text-muted">Nobody else has linked Spotify yet.</p>
+          )}
+        </section>
+
+        <section className="panel p-5" aria-labelledby="social-viewed">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 id="social-viewed" className="text-sm font-medium text-paper">
+              Selected profile
+            </h2>
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-dim">
+              {viewed ? "Discord" : "pick someone"}
+            </span>
+          </div>
+
+          {viewedLoading && <p className="text-[11.5px] text-muted">Loading profile…</p>}
+
+          {!viewedLoading && !viewed && (
+            <p className="text-[11.5px] leading-relaxed text-muted">
+              Pick someone from the list to see their top items, followers and shouts.
+            </p>
+          )}
+
+          {!viewedLoading && viewed && (
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate font-serif text-2xl text-paper">{viewed.name}</p>
+                  <p className="mt-1 truncate text-[11.5px] text-muted">
+                    {viewed.topArtist} · {viewed.topTrack}
+                  </p>
+                </div>
+                {!viewed.isSelf && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const user = users.find((item) => item.discordId === viewed.discordId);
+                      if (user) void toggleFollow(user);
+                    }}
+                    disabled={followBusy}
+                    className="rounded-full border border-line px-3 py-1 text-[10px] text-muted hover:text-paper disabled:opacity-50"
+                  >
+                    {viewed.isFollowing ? "Unfollow" : "Follow"}
+                  </button>
+                )}
+              </div>
+              <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] text-dim">
+                {formatNumber(viewed.followers)} followers · {formatNumber(viewed.plays)} plays ·{" "}
+                {formatNumber(viewed.loved)} loved
+              </p>
+
+              {!viewed.isSelf && (
+                <form onSubmit={(event) => void submitShout(event)} className="mt-4 flex gap-2">
+                  <label className="sr-only" htmlFor="shout-input">
+                    Shout message
+                  </label>
+                  <input
+                    id="shout-input"
+                    value={shout}
+                    onChange={(event) => setShout(event.target.value)}
+                    maxLength={140}
+                    placeholder="Leave a shout…"
+                    className="min-w-0 flex-1 rounded-md border border-line bg-ink/70 px-2 py-1.5 text-[11.5px] text-paper placeholder:text-dim"
+                  />
+                  <button
+                    type="submit"
+                    disabled={shoutBusy || !shout.trim()}
+                    className="rounded-md border border-line px-3 py-1.5 text-[11px] text-paper disabled:opacity-50"
+                  >
+                    {shoutBusy ? "Sending…" : "Shout"}
+                  </button>
+                </form>
+              )}
+
+              {viewed.shouts.length > 0 && (
+                <ul className="mt-4 flex flex-col gap-2 border-t border-line pt-3">
+                  {viewed.shouts.slice(0, 3).map((item, index) => (
+                    <li key={`${item.createdAt}:${index}`} className="text-[11.5px] text-muted">
+                      <span className="text-paper">{item.message}</span> · {item.authorName}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </section>
       </div>
 
@@ -262,7 +504,7 @@ export function Social({ dataset, range }: SocialProps) {
               Compare taste
             </h2>
             <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-dim">
-              top 25 artists & tracks
+              top 25
             </span>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -336,6 +578,81 @@ export function Social({ dataset, range }: SocialProps) {
             </ul>
           ) : (
             <p className="text-[11.5px] text-muted">No shouts yet. Leave them with /shout in Discord.</p>
+          )}
+        </section>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <section className="panel p-5" aria-labelledby="social-recent">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 id="social-recent" className="text-sm font-medium text-paper">
+              Recent plays
+            </h2>
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-dim">
+              from Discord history
+            </span>
+          </div>
+          {recent.length ? (
+            <ul className="flex flex-col gap-2">
+              {recent.slice(0, 6).map((item) => (
+                <li key={`${item.playedAt}:${item.track.id}`} className="flex items-center gap-2">
+                  <Artwork src={item.track.image} alt={`${item.track.album} cover`} size={26} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[11.5px] text-paper">{item.track.name}</p>
+                    <p className="truncate text-[10px] text-muted">{item.track.artist}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void love(item)}
+                    disabled={item.loved}
+                    aria-label={item.loved ? "Already loved" : `Love ${item.track.name}`}
+                    className="text-[14px] text-muted transition-colors hover:text-[#f778ba] disabled:text-[#f778ba]"
+                  >
+                    {item.loved ? "♥" : "♡"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[11.5px] text-muted">No recent plays from the bot yet.</p>
+          )}
+        </section>
+
+        <section className="panel p-5" aria-labelledby="social-week">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 id="social-week" className="text-sm font-medium text-paper">
+              This week
+            </h2>
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-dim">
+              {weekly ? `${weekly.plays} plays` : "no data"}
+            </span>
+          </div>
+          {weekly ? (
+            <>
+              <p className="text-[12px] text-muted">
+                {formatListeningTime(weekly.hoursMilliseconds)} · {deltaLabel}
+              </p>
+              {weekly.tracks[0] && (
+                <p className="mt-3 font-serif text-xl text-paper">
+                  {weekly.tracks[0].name}
+                  <span className="ml-2 font-sans text-[11px] text-muted">
+                    {weekly.tracks[0].count} plays
+                  </span>
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {weekly.artists.slice(0, 5).map((artist) => (
+                  <span
+                    key={artist.name}
+                    className="rounded-full border border-line px-2.5 py-1 text-[10.5px] text-muted"
+                  >
+                    {artist.name}
+                  </span>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="text-[11.5px] text-muted">Nothing stored for this week yet.</p>
           )}
         </section>
       </div>
