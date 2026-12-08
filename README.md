@@ -43,11 +43,22 @@ Open http://127.0.0.1:5173 and press **Try the sample library**.
 You can also paste the client ID into the setup panel on the landing page. That
 copy lives in `localStorage` for the browser you use.
 
-Scopes: `user-top-read`, `user-read-recently-played`, `user-library-read`,
-`user-read-email`, `user-read-private`.
+Scopes: `user-top-read`, `user-read-recently-played`, `user-read-private`.
 
 The client ID is public in PKCE. Never put a client secret in a `VITE_` variable;
 Vite inlines those into the bundle.
+
+### How login behaves
+
+- Connect opens Spotify's account chooser, so you can pick a different account.
+- The view and range you were on are restored after the redirect.
+- Tokens are refreshed in the background. If refresh fails, the session is
+  cleared and you are sent back to the landing screen.
+- Disconnect clears the stored tokens after a confirmation.
+- If the Spotify app is in Development Mode and the account is not on its
+  allowlist, the error tells you to add it in the developer dashboard.
+- A client ID must be 32 hex characters; the setup form checks that before
+  saving.
 
 ## Views
 

@@ -5,6 +5,7 @@ import { paletteFor } from "./lib/palette";
 import { vars } from "./lib/css";
 import {
   beginLogin,
+  describeSpotifyError,
   getClientId,
   handleCallback,
   hasTokens,
@@ -40,11 +41,32 @@ function readHash(): { view: View; range: Range } {
   };
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+const RETURN_KEY = "spotify-stats:return";
+
+function rememberReturn(view: View, range: Range): void {
+  try {
+    sessionStorage.setItem(RETURN_KEY, JSON.stringify({ view, range }));
+  } catch {
+    /* storage unavailable; login still works */
+  }
 }
 
-function Splash() {
+function takeReturn(): { view: View; range: Range } | null {
+  try {
+    const raw = sessionStorage.getItem(RETURN_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(RETURN_KEY);
+    const parsed = JSON.parse(raw) as { view?: View; range?: Range };
+    if (VIEW_IDS.includes(parsed.view as View) && RANGE_IDS.includes(parsed.range as Range)) {
+      return { view: parsed.view as View, range: parsed.range as Range };
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function Splash({ label }: { label: string }) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-5">
       <span className="eq text-[var(--accent)]" style={{ height: 28 }} aria-hidden="true">
@@ -53,7 +75,9 @@ function Splash() {
         <span style={vars({ "--h": 65, "--d": "0.24s" })} />
         <span style={vars({ "--h": 80, "--d": "0.36s" })} />
       </span>
-      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">Tuning in…</p>
+      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted" aria-live="polite">
+        {label}
+      </p>
     </div>
   );
 }
@@ -71,7 +95,17 @@ export default function App() {
   const [configured, setConfigured] = useState(() => isConfigured());
   const [clientIdValue, setClientIdValue] = useState(() => getClientId());
   const [refreshing, setRefreshing] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [splashLabel, setSplashLabel] = useState("Tuning in…");
   const started = useRef(false);
+
+  function applyReturn() {
+    const target = takeReturn();
+    if (target) {
+      setView(target.view);
+      setRange(target.range);
+    }
+  }
 
   useEffect(() => {
     if (started.current) return;
@@ -81,18 +115,23 @@ export default function App() {
       const isCallback = window.location.pathname.endsWith("/callback");
       try {
         if (isCallback) {
+          setSplashLabel("Finishing sign-in…");
           await handleCallback();
+          setSplashLabel("Loading your library…");
           const live = await loadLiveDataset();
           setDataset(live);
+          applyReturn();
           setLoading(false);
           return;
         }
         if (hasTokens()) {
+          setSplashLabel("Loading your library…");
           const live = await loadLiveDataset();
           setDataset(live);
+          applyReturn();
         }
       } catch (caught) {
-        setError(messageOf(caught));
+        setError(describeSpotifyError(caught));
         if (caught instanceof SpotifyError && caught.status === 401) logout();
         if (isCallback) window.history.replaceState({}, "", "/");
       } finally {
@@ -128,10 +167,13 @@ export default function App() {
 
   async function connect() {
     setError(null);
+    rememberReturn(view, range);
+    setConnecting(true);
     try {
       await beginLogin();
     } catch (caught) {
-      setError(messageOf(caught));
+      setConnecting(false);
+      setError(describeSpotifyError(caught));
     }
   }
 
@@ -142,7 +184,10 @@ export default function App() {
   }
 
   function exit() {
-    if (dataset?.mode === "live") logout();
+    if (dataset?.mode === "live") {
+      if (!window.confirm("Disconnect from Spotify? You will need to sign in again.")) return;
+      logout();
+    }
     setDataset(null);
     setView("overview");
     setError(null);
@@ -163,7 +208,8 @@ export default function App() {
       const live = await loadLiveDataset();
       setDataset(live);
     } catch (caught) {
-      setError(messageOf(caught));
+      setError(describeSpotifyError(caught));
+      if (!hasTokens()) setDataset(null);
     } finally {
       setRefreshing(false);
     }
@@ -172,7 +218,7 @@ export default function App() {
   if (loading) {
     return (
       <div className="grain min-h-dvh">
-        <Splash />
+        <Splash label={splashLabel} />
       </div>
     );
   }
@@ -185,6 +231,7 @@ export default function App() {
           clientId={clientIdValue}
           redirect={redirectUri()}
           error={error}
+          connecting={connecting}
           onDemo={startDemo}
           onConnect={() => void connect()}
           onSaveClientId={saveClientId}

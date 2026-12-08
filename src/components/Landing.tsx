@@ -7,6 +7,7 @@ interface LandingProps {
   clientId: string;
   redirect: string;
   error: string | null;
+  connecting: boolean;
   onDemo: () => void;
   onConnect: () => void;
   onSaveClientId: (value: string) => void;
@@ -18,6 +19,7 @@ export function Landing({
   clientId,
   redirect,
   error,
+  connecting,
   onDemo,
   onConnect,
   onSaveClientId,
@@ -26,6 +28,7 @@ export function Landing({
   const [setupOpen, setSetupOpen] = useState(false);
   const [value, setValue] = useState(clientId);
   const [copied, setCopied] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const reduceMotion = useReducedMotion();
 
   async function copyRedirect() {
@@ -40,8 +43,14 @@ export function Landing({
 
   function saveClient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSaveClientId(value);
-    if (value.trim()) setSetupOpen(false);
+    const trimmed = value.trim();
+    if (trimmed && !/^[0-9a-f]{32}$/i.test(trimmed)) {
+      setFormError("Spotify client IDs are 32 hex characters. Check the value in the dashboard.");
+      return;
+    }
+    setFormError(null);
+    onSaveClientId(trimmed);
+    if (trimmed) setSetupOpen(false);
   }
 
   return (
@@ -118,9 +127,15 @@ export function Landing({
                 if (configured) onConnect();
                 else setSetupOpen(true);
               }}
-              className="rounded-full border border-line bg-panel/60 px-6 py-3 text-sm text-paper transition-colors duration-150 hover:border-paper/30"
+              disabled={connecting}
+              aria-busy={connecting}
+              className="rounded-full border border-line bg-panel/60 px-6 py-3 text-sm text-paper transition-colors duration-150 hover:border-paper/30 disabled:cursor-wait disabled:opacity-60"
             >
-              {configured ? "Connect Spotify" : "Set up live mode"}
+              {connecting
+                ? "Connecting…"
+                : configured
+                  ? "Connect Spotify"
+                  : "Set up live mode"}
             </button>
           </div>
 
@@ -192,10 +207,15 @@ export function Landing({
                       id="client-id"
                       name="clientId"
                       value={value}
-                      onChange={(event) => setValue(event.target.value)}
+                      onChange={(event) => {
+                        setValue(event.target.value);
+                        if (formError) setFormError(null);
+                      }}
                       placeholder="e.g. 4f9a1c…"
                       autoComplete="off"
                       spellCheck={false}
+                      aria-invalid={formError ? true : undefined}
+                      aria-describedby={formError ? "client-id-error" : undefined}
                       className="w-full rounded-md border border-line bg-ink/70 px-3 py-2 font-mono text-[12px] text-paper placeholder:text-dim focus:border-[var(--accent)]"
                     />
                   </div>
@@ -206,6 +226,11 @@ export function Landing({
                     Save
                   </button>
                 </form>
+                {formError && (
+                  <p id="client-id-error" role="alert" className="mt-2 text-[11px] leading-relaxed text-red-200">
+                    {formError}
+                  </p>
+                )}
                 <p className="mt-2 text-[10.5px] text-dim">
                   No client secret is used. Redirect URI must match exactly, including the{" "}
                   <code className="font-mono">/callback</code> path.

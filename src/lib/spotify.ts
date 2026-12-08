@@ -12,8 +12,6 @@ const REQUEST_TIMEOUT = 15_000;
 const SCOPES = [
   "user-top-read",
   "user-read-recently-played",
-  "user-library-read",
-  "user-read-email",
   "user-read-private",
 ];
 
@@ -25,6 +23,39 @@ export class SpotifyError extends Error {
     this.name = "SpotifyError";
     this.status = status;
   }
+}
+
+export function describeSpotifyError(error: unknown): string {
+  if (!(error instanceof Error)) return "Something went wrong. Try again.";
+
+  const message = error.message;
+  const lower = message.toLowerCase();
+  const status = error instanceof SpotifyError ? error.status : 0;
+
+  if (lower.includes("invalid_client")) {
+    return "Spotify rejected the client ID. Check it in the login setup.";
+  }
+  if (lower.includes("redirect_uri")) {
+    return "The redirect URI does not match the one registered in the Spotify app.";
+  }
+  if (lower.includes("invalid_grant") || lower.includes("expired")) {
+    return "Spotify sign-in expired. Start the login again.";
+  }
+  if (lower.includes("access_denied")) {
+    return "Spotify access was cancelled.";
+  }
+  if (
+    status === 403 ||
+    lower.includes("not registered") ||
+    lower.includes("developer dashboard") ||
+    lower.includes("allowlist")
+  ) {
+    return "Spotify refused this account. If the app is in Development Mode, add this user in the Spotify developer dashboard (25 people max).";
+  }
+  if (status === 401) {
+    return "Your Spotify session expired. Connect again.";
+  }
+  return message || "Something went wrong. Try again.";
 }
 
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
@@ -146,6 +177,7 @@ export async function beginLogin(): Promise<void> {
     code_challenge: challenge,
     state,
     scope: SCOPES.join(" "),
+    show_dialog: "true",
   });
 
   window.location.assign(`${ACCOUNTS_BASE}/authorize?${params.toString()}`);
