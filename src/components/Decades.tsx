@@ -15,7 +15,7 @@ export function Decades({ stats, accent }: DecadesProps) {
           <span className="font-mono text-[11px] text-muted">{stat.decade}s</span>
           <div className="h-1.5 overflow-hidden rounded-full bg-line-soft">
             <div
-              className="h-full rounded-full transition-[width] duration-500"
+              className="h-full rounded-full"
               style={{ width: `${(stat.share / max) * 100}%`, background: accent }}
             />
           </div>

@@ -201,7 +201,13 @@ function drawReceipt(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, d
   y += 24;
   ctx.fillStyle = "rgba(18,16,12,0.55)";
   ctx.font = '400 12px "IBM Plex Mono", monospace';
-  ctx.fillText(new Date().toISOString().slice(0, 10).replace(/-/g, "."), left, y);
+  ctx.fillText(
+    new Intl.DateTimeFormat("en", { year: "numeric", month: "2-digit", day: "2-digit" })
+      .format(new Date())
+      .replace(/\//g, "."),
+    left,
+    y
+  );
   y += 38;
   dashedLine(ctx, left, y, right - left);
   y += 40;

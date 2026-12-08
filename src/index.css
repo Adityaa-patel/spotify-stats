@@ -27,6 +27,8 @@
 html {
   background: var(--color-ink);
   scroll-behavior: smooth;
+  scroll-padding-top: 7rem;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
