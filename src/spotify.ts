@@ -6,9 +6,9 @@ import {
 } from "./config";
 import { createSealer } from "./crypto";
 import {
+  clearAccountData,
   consumeState,
   createState,
-  deleteUser,
   getUser,
   updateUserSecret,
   upsertUser,
@@ -158,8 +158,8 @@ export async function completeLink(code: string, state: string): Promise<Spotify
   const profile = await fetchProfile(tokens.accessToken);
   const existing = getUser(discordId);
   if (existing && existing.spotifyId !== profile.id) {
-    // Do not mix history from two Spotify accounts under one Discord user.
-    deleteUser(discordId);
+    // Keep Discord-level social data, but do not mix two Spotify accounts' plays.
+    clearAccountData(discordId);
   }
   upsertUser(discordId, profile.id, profile.displayName, sealer.seal(tokens));
   clearCache(discordId);
@@ -272,6 +272,10 @@ interface TopArtists {
   items: ApiArtist[];
 }
 
+interface SearchArtists {
+  artists?: { items?: ApiArtist[] };
+}
+
 interface RecentResponse {
   items: Array<{ track: ApiTrack; played_at: string }>;
 }
@@ -371,6 +375,16 @@ export function getProfile(discordId: string): Promise<SpotifyProfile> {
       displayName: data.display_name?.trim() || "Spotify listener",
       image: imageOf(data.images),
     };
+  });
+}
+
+export function searchArtists(discordId: string, query: string, limit = 10): Promise<Artist[]> {
+  return cached(`search:${query}:${limit}`, 5 * 60_000, async () => {
+    const data = await spotifyFetch<SearchArtists>(
+      discordId,
+      `/search?type=artist&limit=${limit}&q=${encodeURIComponent(query)}`
+    );
+    return (data.artists?.items ?? []).map(normalizeArtist);
   });
 }
 

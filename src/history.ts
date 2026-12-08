@@ -34,6 +34,8 @@ export interface HistorySummary {
   uniqueTracks: number;
   currentStreak: number;
   longestStreak: number;
+  peakHour: number;
+  lateNightPlays: number;
   albums: AlbumStat[];
   discoveries: Array<{ artist: string; firstAt: number }>;
   recent: PlayRow[];
@@ -64,11 +66,17 @@ export function summarizeHistory(
   const tracks = new Set<string>();
   const albums = new Map<string, AlbumStat>();
   const days = new Map<number, number>();
+  const hours = new Array<number>(24).fill(0);
+  let lateNightPlays = 0;
 
   for (const play of inRange) {
     hoursMilliseconds += Math.max(0, play.durationMs);
     artists.add(play.artist);
     tracks.add(play.trackId);
+
+    const hour = new Date(play.playedAt).getHours();
+    hours[hour] += 1;
+    if (hour >= 22 || hour < 4) lateNightPlays += 1;
 
     const key = `${play.album}\u0000${play.artist}`;
     const album = albums.get(key);
@@ -78,6 +86,8 @@ export function summarizeHistory(
     const day = dayNumber(play.playedAt);
     days.set(day, (days.get(day) ?? 0) + 1);
   }
+
+  const peakHour = hours.indexOf(Math.max(...hours));
 
   const allDays = new Set(plays.map((play) => dayNumber(play.playedAt)));
   let currentStreak = 0;
@@ -128,10 +138,74 @@ export function summarizeHistory(
     uniqueTracks: tracks.size,
     currentStreak,
     longestStreak,
+    peakHour: peakHour < 0 ? 0 : peakHour,
+    lateNightPlays,
     albums: [...albums.values()].sort((a, b) => b.count - a.count).slice(0, 5),
     discoveries,
     recent: inRange.slice(0, 10),
     onRepeat,
     busiest: busiestEntry ? { at: dateFromDayNumber(busiestEntry[0]).getTime(), count: busiestEntry[1] } : null,
+  };
+}
+
+export interface WeeklyChart {
+  plays: number;
+  hoursMilliseconds: number;
+  previousPlays: number;
+  delta: number | null;
+  tracks: Array<{ trackId: string; name: string; artist: string; count: number }>;
+  artists: Array<{ name: string; count: number }>;
+  albums: Array<{ name: string; artist: string; count: number }>;
+}
+
+export function weeklyChart(plays: PlayRow[], now = Date.now()): WeeklyChart {
+  const week = now - 7 * DAY;
+  const previousWeek = now - 14 * DAY;
+
+  const current = plays.filter((play) => play.playedAt >= week);
+  const previous = plays.filter(
+    (play) => play.playedAt >= previousWeek && play.playedAt < week
+  );
+
+  const trackCounts = new Map<
+    string,
+    { trackId: string; name: string; artist: string; count: number }
+  >();
+  const artistCounts = new Map<string, number>();
+  const albumCounts = new Map<string, { name: string; artist: string; count: number }>();
+  let hoursMilliseconds = 0;
+
+  for (const play of current) {
+    hoursMilliseconds += Math.max(0, play.durationMs);
+
+    const track = trackCounts.get(play.trackId);
+    if (track) track.count += 1;
+    else
+      trackCounts.set(play.trackId, {
+        trackId: play.trackId,
+        name: play.name,
+        artist: play.artist,
+        count: 1,
+      });
+
+    artistCounts.set(play.artist, (artistCounts.get(play.artist) ?? 0) + 1);
+
+    const albumKey = `${play.album}\u0000${play.artist}`;
+    const album = albumCounts.get(albumKey);
+    if (album) album.count += 1;
+    else albumCounts.set(albumKey, { name: play.album, artist: play.artist, count: 1 });
+  }
+
+  return {
+    plays: current.length,
+    hoursMilliseconds,
+    previousPlays: previous.length,
+    delta: previous.length ? (current.length - previous.length) / previous.length : null,
+    tracks: [...trackCounts.values()].sort((a, b) => b.count - a.count).slice(0, 5),
+    artists: [...artistCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, count]) => ({ name, count })),
+    albums: [...albumCounts.values()].sort((a, b) => b.count - a.count).slice(0, 5),
   };
 }
