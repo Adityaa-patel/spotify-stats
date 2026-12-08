@@ -8,6 +8,7 @@ const VIEWS: Array<{ id: View; label: string }> = [
   { id: "overview", label: "Readout" },
   { id: "rankings", label: "Rankings" },
   { id: "habits", label: "Habits" },
+  { id: "history", label: "History" },
   { id: "wrapped", label: "Sleeve" },
 ];
 
@@ -51,7 +52,7 @@ export function Header({
           <span className="font-mono text-[13px] tracking-tight text-paper">spotify-stats</span>
         </button>
 
-        <nav className="ml-6 hidden items-center gap-1 md:flex" aria-label="Views">
+        <nav className="ml-6 hidden items-center gap-1 lg:flex" aria-label="Views">
           {VIEWS.map((item) => (
             <button
               key={item.id}

@@ -49,6 +49,13 @@ export function formatFollowerCount(value: number): string {
   return value > 0 ? formatCompact(value) : "n/a";
 }
 
+export function formatListeningTime(milliseconds: number): string {
+  const hours = milliseconds / 3_600_000;
+  if (hours >= 100) return `${Math.round(hours)} h`;
+  if (hours >= 10) return `${hours.toFixed(0)} h`;
+  return `${hours.toFixed(1)} h`;
+}
+
 /** Deterministic string hash used for art gradients and accents. */
 export function hashString(value: string): number {
   let hash = 2166136261;

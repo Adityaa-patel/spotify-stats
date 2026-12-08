@@ -18,17 +18,20 @@ import {
 } from "./lib/spotify";
 import { HabitsView } from "./components/Habits";
 import { Header } from "./components/Header";
+import { History } from "./components/History";
 import { Landing } from "./components/Landing";
 import { Overview } from "./components/Overview";
 import { Rankings } from "./components/Rankings";
 import { Wrapped } from "./components/Wrapped";
+import { clearStoredHistory } from "./lib/history";
 
-const VIEW_IDS: View[] = ["overview", "rankings", "habits", "wrapped"];
+const VIEW_IDS: View[] = ["overview", "rankings", "habits", "history", "wrapped"];
 const RANGE_IDS: Range[] = ["short_term", "medium_term", "long_term"];
 const NAV: Array<{ id: View; label: string }> = [
   { id: "overview", label: "Readout" },
   { id: "rankings", label: "Rankings" },
   { id: "habits", label: "Habits" },
+  { id: "history", label: "History" },
   { id: "wrapped", label: "Sleeve" },
 ];
 
@@ -185,7 +188,7 @@ export default function App() {
 
   function exit() {
     if (dataset?.mode === "live") {
-      if (!window.confirm("Disconnect from Spotify? You will need to sign in again.")) return;
+      if (!window.confirm("Disconnect from Spotify? Local history stays in this browser.")) return;
       logout();
     }
     setDataset(null);
@@ -198,6 +201,12 @@ export default function App() {
     setClientId(next);
     setClientIdValue(next);
     setConfigured(isConfigured());
+  }
+
+  function clearHistory() {
+    if (!dataset) return;
+    clearStoredHistory(dataset.user.id);
+    setDataset((current) => (current ? { ...current, history: [] } : current));
   }
 
   async function refresh() {
@@ -261,7 +270,7 @@ export default function App() {
         audioAvailable={dataset.audioAvailable}
       />
 
-      <main id="main" className="mx-auto max-w-6xl px-5 py-6 pb-28 md:pb-10">
+      <main id="main" className="mx-auto max-w-6xl px-5 py-6 pb-28 lg:pb-10">
         {error && (
           <div
             role="alert"
@@ -282,6 +291,9 @@ export default function App() {
         {view === "overview" && <Overview dataset={dataset} range={range} />}
         {view === "rankings" && <Rankings dataset={dataset} range={range} />}
         {view === "habits" && <HabitsView dataset={dataset} range={range} />}
+        {view === "history" && (
+          <History dataset={dataset} range={range} onClearHistory={clearHistory} />
+        )}
         {view === "wrapped" && <Wrapped dataset={dataset} range={range} />}
 
         <footer className="mt-8 flex flex-wrap items-center gap-3 border-t border-line pt-4 text-[10.5px] text-dim">
@@ -311,10 +323,10 @@ export default function App() {
 
       <nav
         aria-label="Views"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-ink/95 backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-ink/95 backdrop-blur lg:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-5">
           {NAV.map((item) => (
             <button
               key={item.id}

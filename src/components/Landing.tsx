@@ -93,7 +93,7 @@ export function Landing({
 
           <p className="mt-6 max-w-md text-pretty text-[13.5px] leading-relaxed text-muted">
             A readout of the last four weeks, six months, or all time: top artists, sonic
-            fingerprint, listening habits, and one printable sleeve.
+            fingerprint, listening habits, scrobble streaks, and one printable sleeve.
           </p>
 
           {error && (

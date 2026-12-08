@@ -1,5 +1,6 @@
-import type { Artist, AudioFeatures, Dataset, Range, Tokens, Track } from "../types";
+import type { Artist, AudioFeatures, Dataset, HistoryEntry, Range, Tokens, Track } from "../types";
 import { yearOf } from "./format";
+import { entryFromTrack, loadStoredHistory, mergeHistory, saveStoredHistory } from "./history";
 
 const API_BASE = "https://api.spotify.com/v1";
 const ACCOUNTS_BASE = "https://accounts.spotify.com";
@@ -393,6 +394,7 @@ interface RecentlyPlayed {
 }
 
 interface Profile {
+  id: string;
   display_name?: string;
   images?: ApiImage[];
 }
@@ -555,14 +557,23 @@ export async function loadLiveDataset(): Promise<Dataset> {
     .map((item) => ({ trackId: item.track.id, at: Date.parse(item.played_at) }))
     .filter((play) => Number.isFinite(play.at));
 
+  const recentEntries: HistoryEntry[] = recentItems.flatMap((item) => {
+    const at = Date.parse(item.played_at);
+    return Number.isFinite(at) ? [entryFromTrack(at, normalizeTrack(item.track))] : [];
+  });
+  const history = mergeHistory(loadStoredHistory(profile.id), recentEntries);
+  saveStoredHistory(profile.id, history);
+
   return {
     mode: "live",
     user: {
+      id: profile.id,
       name: profile.display_name?.trim() || "Spotify listener",
       image: imageUrl(profile.images),
     },
     ranges,
     plays,
+    history,
     audioAvailable: audio.available,
     fetchedAt: Date.now(),
   };

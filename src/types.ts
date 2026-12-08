@@ -1,6 +1,6 @@
 export type Range = "short_term" | "medium_term" | "long_term";
 export type Mode = "demo" | "live";
-export type View = "overview" | "rankings" | "habits" | "wrapped";
+export type View = "overview" | "rankings" | "habits" | "history" | "wrapped";
 
 export interface AudioFeatures {
   energy: number;
@@ -45,7 +45,19 @@ export interface Play {
   at: number;
 }
 
+export interface HistoryEntry {
+  at: number;
+  id: string;
+  name: string;
+  artist: string;
+  album: string;
+  image: string | null;
+  durationMs: number;
+  releaseYear: number | null;
+}
+
 export interface UserProfile {
+  id: string;
   name: string;
   image: string | null;
 }
@@ -60,6 +72,7 @@ export interface Dataset {
   user: UserProfile;
   ranges: Record<Range, RangeData>;
   plays: Play[];
+  history: HistoryEntry[];
   audioAvailable: boolean;
   fetchedAt: number;
 }

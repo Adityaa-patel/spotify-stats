@@ -1,8 +1,9 @@
 # spotify-stats
 
 A visual read on a Spotify library: top artists, a sonic profile, listening
-habits, and a printable card. The layout is closer to a record sleeve than a
-dashboard, but every number comes from your actual top items.
+habits, a scrobble history, and a printable card. The layout is closer to a
+record sleeve than a dashboard, but every number comes from your actual top
+items and plays.
 
 Sample data is generated in the browser, so the whole app works without an
 account. Live mode uses Spotify's OAuth PKCE flow from the browser directly.
@@ -71,6 +72,10 @@ play a preview when Spotify provides one. Demo tracks use a short generated moti
 **Habits** has the hour by weekday heatmap, weekend vs weekday split, peak hour,
 and the share of late-night listening.
 
+**History** is the Last.fm-style side: total scrobbles, listening time, current
+and longest daily streaks, a per-day calendar, top albums, recent plays, artists
+first seen in the last 30 days, and the track on repeat this week.
+
 **Sleeve** renders a card to a canvas in two formats (1080 × 1080 or
 720 × 1280) and downloads it as PNG. Nothing is uploaded.
 
@@ -86,6 +91,9 @@ The view and range stay in the URL hash, for example `#habits/long_term`.
 - Live habits only know the last 50 plays. Spotify does not expose full history
   to new apps, so the heatmap is a recent snapshot. Top tracks and artists still
   use the full time ranges, up to 50 each.
+- Live history is stored locally per Spotify account and grows as you open the
+  app. It never leaves the browser. The History view has a button to clear it;
+  disconnecting keeps it until you clear it.
 - Genres come from top artists, because Spotify only puts genres on artists.
 - Tokens are kept in `localStorage`. Disconnecting clears them.
 - Rate limits and expired sessions show up as an inline error.
@@ -104,11 +112,13 @@ src/
     Decades.tsx           era bars
     Rankings.tsx          tracks / artists / genres
     Habits.tsx            habit stats
+    History.tsx           scrobbles, streaks, calendar, albums
     Heatmap.tsx           7 × 24 grid
     Wrapped.tsx           canvas card + download
   lib/
     demo.ts               seeded sample library and play history
     analyze.ts            aggregations, sonic profile, obscurity
+    history.ts            local history, streaks, calendar
     spotify.ts            PKCE, token refresh, API normalisation
     shareCard.ts          canvas renderer for both card styles
     palette.ts            deterministic art and accents

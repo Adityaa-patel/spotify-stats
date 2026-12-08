@@ -1,5 +1,6 @@
 import type { Artist, AudioFeatures, Dataset, Play, Range, Track } from "../types";
 import { clamp, hashString } from "./format";
+import { entryFromTrack } from "./history";
 import { artFor } from "./palette";
 
 type Rng = () => number;
@@ -293,11 +294,19 @@ export function buildDemoDataset(seed = 20260214): Dataset {
     long_term: rangeFor(null),
   };
 
+  const history = plays
+    .flatMap((play) => {
+      const track = trackById.get(play.trackId);
+      return track ? [entryFromTrack(play.at, track)] : [];
+    })
+    .sort((a, b) => b.at - a.at);
+
   return {
     mode: "demo",
-    user: { name: "Demo Listener", image: artFor("demo listener") },
+    user: { id: "demo-listener", name: "Demo Listener", image: artFor("demo listener") },
     ranges,
     plays,
+    history,
     audioAvailable: true,
     fetchedAt: now,
   };
