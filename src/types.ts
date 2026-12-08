@@ -45,6 +45,22 @@ export interface PlayRow {
   releaseYear: number | null;
 }
 
+export interface LovedTrack {
+  trackId: string;
+  name: string;
+  artist: string;
+  album: string;
+  image: string | null;
+  url: string;
+  lovedAt: number;
+}
+
+export interface Shout {
+  authorId: string;
+  message: string;
+  createdAt: number;
+}
+
 export interface UserRow {
   discordId: string;
   spotifyId: string;

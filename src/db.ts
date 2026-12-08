@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { config } from "./config";
-import type { PlayRow, UserRow } from "./types";
+import type { LovedTrack, PlayRow, Shout, UserRow } from "./types";
 
 mkdirSync(path.dirname(config.dbPath), { recursive: true });
 
@@ -37,6 +37,35 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_plays_user_time ON plays(discord_id, played_at DESC);
+
+  CREATE TABLE IF NOT EXISTS follows (
+    follower_id TEXT NOT NULL,
+    target_id   TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (follower_id, target_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_follows_target ON follows(target_id);
+
+  CREATE TABLE IF NOT EXISTS loved (
+    discord_id TEXT NOT NULL,
+    track_id   TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    artist     TEXT NOT NULL,
+    album      TEXT NOT NULL,
+    image      TEXT,
+    url        TEXT NOT NULL,
+    loved_at   INTEGER NOT NULL,
+    PRIMARY KEY (discord_id, track_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS shouts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id  TEXT NOT NULL,
+    author_id  TEXT NOT NULL,
+    message    TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_shouts_target ON shouts(target_id, created_at DESC);
 `);
 
 function userFromRow(row: Record<string, unknown>): UserRow {
@@ -81,7 +110,22 @@ export function deleteUser(discordId: string): void {
   db.exec("BEGIN");
   try {
     db.prepare("DELETE FROM plays WHERE discord_id = ?").run(discordId);
+    db.prepare("DELETE FROM follows WHERE follower_id = ? OR target_id = ?").run(discordId, discordId);
+    db.prepare("DELETE FROM loved WHERE discord_id = ?").run(discordId);
+    db.prepare("DELETE FROM shouts WHERE target_id = ? OR author_id = ?").run(discordId, discordId);
     db.prepare("DELETE FROM users WHERE discord_id = ?").run(discordId);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function clearAccountData(discordId: string): void {
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM plays WHERE discord_id = ?").run(discordId);
+    db.prepare("DELETE FROM loved WHERE discord_id = ?").run(discordId);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -175,6 +219,157 @@ export function countPlays(discordId: string): number {
     .prepare("SELECT COUNT(*) AS total FROM plays WHERE discord_id = ?")
     .get(discordId) as { total?: unknown } | undefined;
   return Number(row?.total ?? 0);
+}
+
+export function follow(followerId: string, targetId: string): void {
+  db.prepare(
+    "INSERT OR IGNORE INTO follows (follower_id, target_id, created_at) VALUES (?, ?, ?)"
+  ).run(followerId, targetId, Date.now());
+}
+
+export function unfollow(followerId: string, targetId: string): void {
+  db.prepare("DELETE FROM follows WHERE follower_id = ? AND target_id = ?").run(
+    followerId,
+    targetId
+  );
+}
+
+export function isFollowing(followerId: string, targetId: string): boolean {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM follows WHERE follower_id = ? AND target_id = ?")
+      .get(followerId, targetId)
+  );
+}
+
+export function listFollowing(discordId: string): string[] {
+  return (
+    db
+      .prepare("SELECT target_id FROM follows WHERE follower_id = ? ORDER BY created_at DESC")
+      .all(discordId) as Array<{ target_id: unknown }>
+  ).map((row) => String(row.target_id));
+}
+
+export function listFollowers(discordId: string): string[] {
+  return (
+    db
+      .prepare("SELECT follower_id FROM follows WHERE target_id = ? ORDER BY created_at DESC")
+      .all(discordId) as Array<{ follower_id: unknown }>
+  ).map((row) => String(row.follower_id));
+}
+
+export function followCounts(discordId: string): { following: number; followers: number } {
+  const following = db
+    .prepare("SELECT COUNT(*) AS total FROM follows WHERE follower_id = ?")
+    .get(discordId) as { total?: unknown } | undefined;
+  const followers = db
+    .prepare("SELECT COUNT(*) AS total FROM follows WHERE target_id = ?")
+    .get(discordId) as { total?: unknown } | undefined;
+  return {
+    following: Number(following?.total ?? 0),
+    followers: Number(followers?.total ?? 0),
+  };
+}
+
+export function addLoved(discordId: string, track: Omit<LovedTrack, "lovedAt">): void {
+  db.prepare(
+    `INSERT OR REPLACE INTO loved
+     (discord_id, track_id, name, artist, album, image, url, loved_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    discordId,
+    track.trackId,
+    track.name,
+    track.artist,
+    track.album,
+    track.image,
+    track.url,
+    Date.now()
+  );
+}
+
+export function listLoved(discordId: string, limit = 10): LovedTrack[] {
+  const rows = db
+    .prepare(
+      `SELECT track_id, name, artist, album, image, url, loved_at
+       FROM loved WHERE discord_id = ? ORDER BY loved_at DESC LIMIT ?`
+    )
+    .all(discordId, limit) as Array<Record<string, unknown>>;
+
+  return rows.map((row) => ({
+    trackId: String(row.track_id),
+    name: String(row.name),
+    artist: String(row.artist),
+    album: String(row.album),
+    image: row.image === null || row.image === undefined ? null : String(row.image),
+    url: String(row.url),
+    lovedAt: Number(row.loved_at),
+  }));
+}
+
+export function countLoved(discordId: string): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS total FROM loved WHERE discord_id = ?")
+    .get(discordId) as { total?: unknown } | undefined;
+  return Number(row?.total ?? 0);
+}
+
+export function addShout(targetId: string, authorId: string, message: string): void {
+  db.prepare(
+    "INSERT INTO shouts (target_id, author_id, message, created_at) VALUES (?, ?, ?, ?)"
+  ).run(targetId, authorId, message, Date.now());
+  db.prepare(
+    `DELETE FROM shouts
+     WHERE target_id = ?
+       AND id NOT IN (
+         SELECT id FROM shouts WHERE target_id = ? ORDER BY created_at DESC LIMIT 50
+       )`
+  ).run(targetId, targetId);
+}
+
+export function listShouts(targetId: string, limit = 5): Shout[] {
+  const rows = db
+    .prepare(
+      "SELECT author_id, message, created_at FROM shouts WHERE target_id = ? ORDER BY created_at DESC LIMIT ?"
+    )
+    .all(targetId, limit) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    authorId: String(row.author_id),
+    message: String(row.message),
+    createdAt: Number(row.created_at),
+  }));
+}
+
+export function clearShouts(targetId: string): number {
+  const result = db.prepare("DELETE FROM shouts WHERE target_id = ?").run(targetId);
+  return Number(result.changes ?? 0);
+}
+
+export function listUsers(): Array<{ discordId: string; displayName: string }> {
+  const rows = db
+    .prepare("SELECT discord_id, display_name FROM users ORDER BY linked_at DESC")
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    discordId: String(row.discord_id),
+    displayName: String(row.display_name),
+  }));
+}
+
+export type LeaderboardMetric = "scrobbles" | "hours" | "loved";
+
+export function leaderboard(
+  metric: LeaderboardMetric,
+  limit = 10
+): Array<{ discordId: string; value: number }> {
+  const sql =
+    metric === "hours"
+      ? "SELECT discord_id, SUM(duration_ms) AS value FROM plays GROUP BY discord_id ORDER BY value DESC LIMIT ?"
+      : metric === "loved"
+        ? "SELECT discord_id, COUNT(*) AS value FROM loved GROUP BY discord_id ORDER BY value DESC LIMIT ?"
+        : "SELECT discord_id, COUNT(*) AS value FROM plays GROUP BY discord_id ORDER BY value DESC LIMIT ?";
+
+  const rows = db.prepare(sql).all(limit) as Array<{ discord_id: unknown; value: unknown }>;
+  return rows.map((row) => ({ discordId: String(row.discord_id), value: Number(row.value) }));
 }
 
 export function closeDatabase(): void {
