@@ -80,7 +80,7 @@ export function Overview({ dataset, range }: OverviewProps) {
             Readout / {RANGE_LABEL[range]}
           </p>
           <h1 className="text-balance mt-1 font-serif text-4xl leading-[1.05] text-paper sm:text-5xl">
-            This is your listening, decoded.
+            The shape of the rotation.
           </h1>
         </div>
         <p className="max-w-xs text-[11px] leading-relaxed text-muted">
@@ -92,7 +92,7 @@ export function Overview({ dataset, range }: OverviewProps) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric
           label="Top genre"
-          value={summary.topGenre === "—" ? "—" : summary.topGenre.replace(/\b\w/g, (char) => char.toUpperCase())}
+          value={summary.topGenre === "n/a" ? "n/a" : summary.topGenre.replace(/\b\w/g, (char) => char.toUpperCase())}
           detail={`${percent(view.genres[0]?.share ?? 0)} of the rotation`}
           accent
         />
@@ -215,8 +215,8 @@ export function Overview({ dataset, range }: OverviewProps) {
           </div>
           <p className="mt-5 border-t border-line pt-3 text-[11px] leading-relaxed text-muted">
             {summary.obscurity.label === "Mainstream staple"
-              ? "You are squarely in the centre of the cultural conversation."
-              : "Your average track sits outside the obvious charts — the algorithm approves."}
+              ? "Mostly chart-level artists in this window."
+              : "Plenty of smaller artists in this window, weighted by plays."}
           </p>
         </section>
       </div>

@@ -1,33 +1,20 @@
 # spotify-stats
 
-A visual reading of a Spotify library, built to look like a record sleeve rather
-than a dashboard. Four views: a readout, rankings, listening habits, and a
-printable card you can download as a PNG.
+A visual read on a Spotify library: top artists, a sonic profile, listening
+habits, and a printable card. The layout is closer to a record sleeve than a
+dashboard, but every number comes from your actual top items.
 
-Sample data is generated locally, so the whole thing is explorable without an
-account. Live mode talks to Spotify directly from the browser with OAuth PKCE —
-there is no backend and no client secret.
-
-## The look
-
-Warm off-white paper text on near-black ink, an oversized serif for numbers and
-headlines, mono labels, film grain, and one accent colour that shifts with your
-top artist. Charts stay quiet; the album art does the talking. The share card is
-a vinyl sleeve (square) or a thermal receipt (tall), drawn on a canvas so the
-export matches the preview.
+Sample data is generated in the browser, so the whole app works without an
+account. Live mode uses Spotify's OAuth PKCE flow from the browser directly.
+There is no backend and no client secret.
 
 ## Stack
 
-- Vite + React 19 + TypeScript
-- Tailwind CSS v4 with a small custom design layer
-- Framer Motion for the range pill and the landing card
-- Recharts for the sonic radar
-- Hand-rolled SVG/CSS for the mood map and heatmap, and a canvas renderer for the
-  PNG export
+Vite, React 19, TypeScript, Tailwind v4, Framer Motion for small transitions,
+and Recharts for the radar. The mood map, heatmap grid, and PNG export are built
+by hand with SVG/CSS/canvas.
 
-No UI kit, no component library, no backend.
-
-## Run it
+## Run
 
 ```bash
 npm install
@@ -37,15 +24,15 @@ npm run dev
 
 Open http://127.0.0.1:5173 and press **Try the sample library**.
 
-`npm run build` type-checks and produces a static `dist/` folder.
+`npm run build` type-checks and writes a static `dist/` folder.
 
 ## Live mode
 
 1. Create an app at <https://developer.spotify.com/dashboard>.
-2. Add these redirect URIs to the app (the exact host matters):
+2. Add the redirect URIs you actually use. Both of these are common in dev:
    - `http://127.0.0.1:5173/callback`
    - `http://localhost:5173/callback`
-3. Copy the client ID into `.env`:
+3. Put the client ID in `.env`:
 
    ```bash
    VITE_SPOTIFY_CLIENT_ID=your_client_id_here
@@ -53,49 +40,44 @@ Open http://127.0.0.1:5173 and press **Try the sample library**.
 
 4. Restart `npm run dev`, then **Connect Spotify**.
 
-You can also paste the client ID into the setup panel on the landing page; it is
-stored in `localStorage` for that browser only.
+You can also paste the client ID into the setup panel on the landing page. That
+copy lives in `localStorage` for the browser you use.
 
-Scopes requested: `user-top-read`, `user-read-recently-played`,
-`user-library-read`, `user-read-email`, `user-read-private`.
+Scopes: `user-top-read`, `user-read-recently-played`, `user-library-read`,
+`user-read-email`, `user-read-private`.
 
-The client ID is public by design in PKCE. Never put a client **secret** in a
-`VITE_` variable — everything Vite inlines is shipped to the browser.
+The client ID is public in PKCE. Never put a client secret in a `VITE_` variable;
+Vite inlines those into the bundle.
 
-## What each view does
+## Views
 
-**Readout** — top genre, average release year (the “listening age”), an obscurity
-score, the sonic radar, a mood map of top tracks, era distribution, and the genre
-split.
+**Readout** shows top genre, average release year, an obscurity score, the sonic
+radar, a mood map, era distribution, and the genre split.
 
-**Rankings** — tracks, artists, and genres in the selected window. Tracks play a
-preview where Spotify provides one; demo tracks use a short generated motif.
+**Rankings** lists tracks, artists, and genres for the selected window. Tracks
+play a preview when Spotify provides one. Demo tracks use a short generated motif.
 
-**Habits** — hour × weekday heatmap, weekday vs weekend split, peak hour, and how
-much listening happens after 10 pm.
+**Habits** has the hour by weekday heatmap, weekend vs weekday split, peak hour,
+and the share of late-night listening.
 
-**Sleeve** — a canvas-rendered card in two formats (1080 × 1080 or 720 × 1280),
-downloaded as PNG. Nothing leaves the browser.
+**Sleeve** renders a card to a canvas in two formats (1080 × 1080 or
+720 × 1280) and downloads it as PNG. Nothing is uploaded.
 
-All views follow the 4-week / 6-month / all-time switch, and the view + range are
-kept in the URL hash (`#habits/long_term`).
+The view and range stay in the URL hash, for example `#habits/long_term`.
 
-## Data notes and limits
+## Caveats
 
-- **Audio features are deprecated for new Spotify apps.** When the
-  `audio-features` endpoint is unavailable, the sonic profile is estimated from
-  genre, release year, and popularity, and the UI says so. Demo data has real
-  feature values.
-- **Previews are often null.** The play button is disabled for live tracks
-  without a preview. Demo tracks use a generated motif via Web Audio.
-- **Live habits only know the last 50 plays.** Spotify does not expose full
-  history to new apps; the heatmap is labelled accordingly. Top tracks/artists
-  still use the full time ranges (up to 50 each).
-- **Genres come from your top artists**, not tracks, because Spotify only exposes
-  genres on artist objects.
-- Tokens live in `localStorage`; disconnecting clears them. There is no server to
-  store anything.
-- API rate limits and 401s are shown as an inline error, not a crash.
+- Spotify retired audio features for new apps. When `audio-features` is
+  unavailable the sonic profile is estimated from genre, release year, and
+  popularity, and the UI labels it. Demo data uses the real feature shape.
+- Previews are often null now. The play button is disabled for live tracks
+  without one. Demo tracks use a Web Audio motif instead.
+- Live habits only know the last 50 plays. Spotify does not expose full history
+  to new apps, so the heatmap is a recent snapshot. Top tracks and artists still
+  use the full time ranges, up to 50 each.
+- Genres come from top artists, because Spotify only puts genres on artists.
+- Tokens are kept in `localStorage`. Disconnecting clears them.
+- Rate limits and expired sessions show up as an inline error.
 
 ## Layout
 
@@ -125,12 +107,15 @@ src/
 
 ## Deploying
 
-It is a static SPA, so any static host works. Add your deployed
-`https://your-domain/callback` to the Spotify app, set
-`VITE_SPOTIFY_CLIENT_ID` at build time, and configure the host to serve
-`index.html` for unknown paths (needed for `/callback`).
+Any static host works. Add your deployed `https://your-domain/callback` to the
+Spotify app, set `VITE_SPOTIFY_CLIENT_ID` at build time, and configure the host
+to serve `index.html` for unknown paths so `/callback` loads the app.
 
-## Credit
+`vercel.json` has that rewrite plus the CSP and security headers used here. If
+you deploy somewhere else, copy the headers. CI runs `npm ci`, `tsc --noEmit`,
+and `npm run build` (`.github/workflows/ci.yml`).
 
-Built with the Spotify Web API. Not affiliated with Spotify. Demo artist and
-track names are invented; artwork is generated.
+## Notes
+
+Built against the Spotify Web API. Not affiliated with Spotify. Demo artist and
+track names are invented and the artwork is generated locally.

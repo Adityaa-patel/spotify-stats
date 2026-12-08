@@ -155,7 +155,7 @@ export function Rankings({ dataset, range }: RankingsProps) {
                     <span className="hidden w-16 shrink-0 text-right font-mono text-[10px] tabular-nums text-dim sm:block">
                       {track.plays !== undefined
                         ? `${formatNumber(track.plays)} plays`
-                        : track.releaseYear ?? "—"}
+                        : track.releaseYear ?? "n/a"}
                     </span>
                     <PlayButton
                       track={track}

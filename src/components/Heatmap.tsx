@@ -46,7 +46,7 @@ export function Heatmap({ matrix }: HeatmapProps) {
                       key={hour}
                       className="heat flex-1"
                       style={{ "--level": `${level}%` } as CSSProperties}
-                      title={`${WEEKDAYS[day]} ${formatHour(hour)} — ${count} play${count === 1 ? "" : "s"}`}
+                      title={`${WEEKDAYS[day]} ${formatHour(hour)}: ${count} play${count === 1 ? "" : "s"}`}
                     />
                   );
                 })}

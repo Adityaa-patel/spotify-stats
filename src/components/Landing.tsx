@@ -83,8 +83,8 @@ export function Landing({
           </h1>
 
           <p className="mt-6 max-w-md text-pretty text-[13.5px] leading-relaxed text-muted">
-            A readout of the last four weeks, six months, or everything you have ever played:
-            top artists, sonic fingerprint, listening habits, and one printable sleeve.
+            A readout of the last four weeks, six months, or all time: top artists, sonic
+            fingerprint, listening habits, and one printable sleeve.
           </p>
 
           {error && (

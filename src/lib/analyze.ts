@@ -270,8 +270,8 @@ export function summarize(dataset: Dataset, range: Range): Summary {
   const plays = dataset.plays.filter((play) => play.at >= since).length;
 
   return {
-    topGenre: genres[0]?.name ?? "—",
-    topArtist: artists[0]?.name ?? "—",
+    topGenre: genres[0]?.name ?? "n/a",
+    topArtist: artists[0]?.name ?? "n/a",
     uniqueArtists: new Set(tracks.map((track) => track.artistId)).size,
     uniqueTracks: tracks.length,
     plays,

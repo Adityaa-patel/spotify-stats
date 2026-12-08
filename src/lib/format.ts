@@ -46,7 +46,7 @@ export function formatHour(hour: number): string {
 }
 
 export function formatFollowerCount(value: number): string {
-  return value > 0 ? formatCompact(value) : "—";
+  return value > 0 ? formatCompact(value) : "n/a";
 }
 
 /** Deterministic string hash used for art gradients and accents. */

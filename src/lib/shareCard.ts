@@ -268,7 +268,7 @@ function drawReceipt(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, d
 
   ctx.fillStyle = "#12100c";
   ctx.font = '400 14px "Inter", system-ui, sans-serif';
-  const trackLines = wrap(ctx, `“${data.track}” — ${data.trackArtist}`, right - left, 2);
+  const trackLines = wrap(ctx, `“${data.track}” by ${data.trackArtist}`, right - left, 2);
   trackLines.forEach((line) => {
     ctx.fillText(line, left, y);
     y += 22;

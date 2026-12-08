@@ -159,8 +159,8 @@ export function HabitsView({ dataset, range }: HabitsProps) {
 
           <p className="mt-6 border-t border-line pt-3 text-[11px] leading-relaxed text-muted">
             {lateShare > 0.25
-              ? "A quarter of your listening happens after dark. The night shift is doing the heavy lifting."
-              : "Most of your listening happens at civilized hours, which is more than most people can say."}
+              ? "Late-night plays make up more than a quarter of this window."
+              : "Most plays land before midnight."}
           </p>
         </section>
       </div>

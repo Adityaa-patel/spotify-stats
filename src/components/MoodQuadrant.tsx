@@ -51,7 +51,7 @@ export function MoodQuadrant({ points, accent }: MoodQuadrantProps) {
             strokeOpacity={0.9}
             strokeWidth="0.25"
           >
-            <title>{`${point.name} — ${point.artist}`}</title>
+            <title>{`${point.name} by ${point.artist}`}</title>
           </circle>
         ))}
 
