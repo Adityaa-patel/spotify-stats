@@ -7,6 +7,7 @@ const TOKEN_KEY = "spotify-stats:tokens";
 const VERIFIER_KEY = "spotify-stats:verifier";
 const STATE_KEY = "spotify-stats:state";
 const CLIENT_KEY = "spotify-stats:client-id";
+const REQUEST_TIMEOUT = 15_000;
 
 const SCOPES = [
   "user-top-read",
@@ -23,6 +24,21 @@ export class SpotifyError extends Error {
     super(message);
     this.name = "SpotifyError";
     this.status = status;
+  }
+}
+
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new SpotifyError("Spotify did not respond in time. Check your connection.", 0);
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -142,7 +158,7 @@ interface TokenPayload {
 }
 
 async function requestTokens(body: Record<string, string>): Promise<Tokens> {
-  const response = await fetch(`${ACCOUNTS_BASE}/api/token`, {
+  const response = await fetchWithTimeout(`${ACCOUNTS_BASE}/api/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body).toString(),
@@ -230,13 +246,22 @@ function readTokens(): Tokens | null {
   }
 }
 
+let refreshInFlight: Promise<Tokens> | null = null;
+
 async function refreshTokens(tokens: Tokens): Promise<Tokens> {
   if (!tokens.refreshToken) throw new SpotifyError("Your Spotify session expired.", 401);
-  return requestTokens({
-    grant_type: "refresh_token",
-    refresh_token: tokens.refreshToken,
-    client_id: getClientId(),
-  });
+
+  if (!refreshInFlight) {
+    refreshInFlight = requestTokens({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refreshToken,
+      client_id: getClientId(),
+    }).finally(() => {
+      refreshInFlight = null;
+    });
+  }
+
+  return refreshInFlight;
 }
 
 export async function getAccessToken(): Promise<string> {
@@ -245,13 +270,18 @@ export async function getAccessToken(): Promise<string> {
 
   if (Date.now() < tokens.expiresAt - 60_000) return tokens.accessToken;
 
-  const refreshed = await refreshTokens(tokens);
-  const next: Tokens = {
-    ...refreshed,
-    refreshToken: refreshed.refreshToken ?? tokens.refreshToken,
-  };
-  saveTokens(next);
-  return next.accessToken;
+  try {
+    const refreshed = await refreshTokens(tokens);
+    const next: Tokens = {
+      ...refreshed,
+      refreshToken: refreshed.refreshToken ?? tokens.refreshToken,
+    };
+    saveTokens(next);
+    return next.accessToken;
+  } catch (error) {
+    logout();
+    throw error;
+  }
 }
 
 export function logout(): void {
@@ -262,7 +292,7 @@ export function logout(): void {
 
 async function spotifyFetch<T>(path: string): Promise<T> {
   const token = await getAccessToken();
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetchWithTimeout(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 
