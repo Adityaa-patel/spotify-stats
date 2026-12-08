@@ -1,6 +1,6 @@
 export type Range = "short_term" | "medium_term" | "long_term";
 export type Mode = "demo" | "live";
-export type View = "overview" | "rankings" | "habits" | "history" | "wrapped";
+export type View = "overview" | "rankings" | "habits" | "history" | "social" | "wrapped";
 
 export interface AudioFeatures {
   energy: number;

@@ -22,16 +22,18 @@ import { History } from "./components/History";
 import { Landing } from "./components/Landing";
 import { Overview } from "./components/Overview";
 import { Rankings } from "./components/Rankings";
+import { Social } from "./components/Social";
 import { Wrapped } from "./components/Wrapped";
 import { clearStoredHistory } from "./lib/history";
 
-const VIEW_IDS: View[] = ["overview", "rankings", "habits", "history", "wrapped"];
+const VIEW_IDS: View[] = ["overview", "rankings", "habits", "history", "social", "wrapped"];
 const RANGE_IDS: Range[] = ["short_term", "medium_term", "long_term"];
 const NAV: Array<{ id: View; label: string }> = [
   { id: "overview", label: "Readout" },
   { id: "rankings", label: "Rankings" },
   { id: "habits", label: "Habits" },
   { id: "history", label: "History" },
+  { id: "social", label: "Social" },
   { id: "wrapped", label: "Sleeve" },
 ];
 
@@ -294,6 +296,7 @@ export default function App() {
         {view === "history" && (
           <History dataset={dataset} range={range} onClearHistory={clearHistory} />
         )}
+        {view === "social" && <Social dataset={dataset} range={range} />}
         {view === "wrapped" && <Wrapped dataset={dataset} range={range} />}
 
         <footer className="mt-8 flex flex-wrap items-center gap-3 border-t border-line pt-4 text-[10.5px] text-dim">
@@ -326,14 +329,14 @@ export default function App() {
         className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-ink/95 backdrop-blur lg:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-6">
           {NAV.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setView(item.id)}
               aria-current={view === item.id ? "page" : undefined}
-              className={`py-3 text-center text-[11px] transition-colors ${
+              className={`py-3 text-center text-[10px] transition-colors ${
                 view === item.id ? "text-paper" : "text-muted"
               }`}
             >

@@ -5,9 +5,12 @@ habits, a scrobble history, and a printable card. The layout is closer to a
 record sleeve than a dashboard, but every number comes from your actual top
 items and plays.
 
-Sample data is generated in the browser, so the whole app works without an
-account. Live mode uses Spotify's OAuth PKCE flow from the browser directly.
-There is no backend and no client secret.
+The repo also contains a Discord bot in `bot/`. It shares the Spotify identity:
+an account linked with `/link` in Discord becomes available in the web app's
+Social view, with follows, compatibility, leaderboards and shouts.
+
+The web app is static and uses Spotify OAuth PKCE in the browser. The bot is a
+separate Node service with SQLite; it is the only part with a backend.
 
 ## Stack
 
@@ -26,6 +29,38 @@ npm run dev
 Open http://127.0.0.1:5173 and press **Try the sample library**.
 
 `npm run build` type-checks and writes a static `dist/` folder.
+
+## Discord bot
+
+The bot is a separate package under `bot/`:
+
+```bash
+cd bot
+npm install
+cp .env.example .env
+npm run dev
+```
+
+It needs a Discord bot token, a Spotify app with
+`PUBLIC_BASE_URL/auth/callback` as a redirect URI, and Node 24. The full setup,
+commands and privacy details are in [`bot/README.md`](bot/README.md).
+
+## Social view
+
+The web app and bot share accounts through Spotify, not through a second login:
+
+1. In Discord, run `/link` and approve the same Spotify account you use in the
+   web app.
+2. Point the web app at the bot with `VITE_BOT_API_URL` (for local dev,
+   `http://127.0.0.1:8791`).
+3. Add the web origin to the bot's `WEB_ORIGIN`, comma-separated if needed.
+4. Add the bot origin to `connect-src` in `vercel.json` before deploying; the
+   CSP is intentionally strict and blocks unknown API hosts.
+
+The Social tab then reads `/api/social/*` with the browser's Spotify token. The
+bot verifies that token against Spotify, maps it to the linked Discord profile,
+and returns only that account's data. If the Spotify account is not linked in
+Discord, the tab tells you to run `/link` rather than failing silently.
 
 ## Live mode
 
@@ -119,11 +154,13 @@ src/
     demo.ts               seeded sample library and play history
     analyze.ts            aggregations, sonic profile, obscurity
     history.ts            local history, streaks, calendar
+    social.ts             bot API client for the Social tab
     spotify.ts            PKCE, token refresh, API normalisation
     shareCard.ts          canvas renderer for both card styles
     palette.ts            deterministic art and accents
     format.ts             numbers, dates, labels
   hooks/usePreview.ts     audio element or generated motif
+bot/                       Discord bot, OAuth callback and social API
 ```
 
 ## Deploying

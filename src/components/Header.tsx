@@ -9,6 +9,7 @@ const VIEWS: Array<{ id: View; label: string }> = [
   { id: "rankings", label: "Rankings" },
   { id: "habits", label: "Habits" },
   { id: "history", label: "History" },
+  { id: "social", label: "Social" },
   { id: "wrapped", label: "Sleeve" },
 ];
 
