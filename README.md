@@ -30,6 +30,14 @@ Open http://127.0.0.1:5173 and press **Try the sample library**.
 
 `npm run build` type-checks and writes a static `dist/` folder.
 
+## Website
+
+`site/` is a plain static project page (HTML, CSS, one small script) with no
+build step. It explains the web app and bot, lists the commands, and covers
+setup. The `pages` workflow publishes `site/` to GitHub Pages on pushes to
+`main` that touch that folder. Open `site/index.html` directly to preview it
+locally.
+
 ## Discord bot
 
 The bot is a separate package under `bot/`:
@@ -166,6 +174,7 @@ src/
     format.ts             numbers, dates, labels
   hooks/usePreview.ts     audio element or generated motif
 bot/                       Discord bot, OAuth callback and social API
+site/                      static project website (GitHub Pages)
 ```
 
 ## Deploying

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f3f0e8" />
+  <meta name="description" content="spotify-stats is a self-hosted listening report for Spotify: a web app with charts, history and a printable sleeve, plus a Discord bot with social features." />
+  <title>spotify-stats</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171614'/%3E%3Cg fill='%23f3f0e8'%3E%3Crect x='7' y='13' width='3' height='8'/%3E%3Crect x='14' y='8' width='3' height='16'/%3E%3Crect x='21' y='11' width='3' height='11'/%3E%3C/g%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="#top">spotify-stats</a>
+      <nav aria-label="Page">
+        <a href="#web">Web app</a>
+        <a href="#bot">Bot</a>
+        <a href="#shared">Shared</a>
+        <a href="#run">Run it</a>
+        <a href="https://github.com/Adityaa-patel/spotify-stats">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="intro" id="top" aria-labelledby="intro-title">
+      <p class="kicker">A self-hosted project</p>
+      <h1 id="intro-title">A listening report for Spotify.</h1>
+      <p class="lede">
+        spotify-stats has two parts. A web app turns your top tracks and recent plays into
+        charts, a scrobble log and a printable sleeve. A Discord bot brings the same stats
+        to a server, with profiles, follows and comparisons.
+      </p>
+      <p class="actions">
+        <a class="button" href="#run">Run it locally</a>
+        <a class="text-link" href="https://github.com/Adityaa-patel/spotify-stats">Source on GitHub</a>
+      </p>
+    </section>
+
+    <section class="section" id="web" aria-labelledby="web-title">
+      <h2 id="web-title">The web app</h2>
+      <p>
+        A static React app. Try the generated sample library before connecting anything.
+        Live mode uses Spotify's PKCE login from the browser, so the web app itself has no
+        backend and no client secret.
+      </p>
+      <dl class="features">
+        <div>
+          <dt>Readout</dt>
+          <dd>Top genre, average release year, an obscurity score, a sonic radar and a mood map.</dd>
+        </div>
+        <div>
+          <dt>Rankings</dt>
+          <dd>Top tracks, artists and genres for four weeks, six months or all time. Previews play where Spotify provides them.</dd>
+        </div>
+        <div>
+          <dt>Habits</dt>
+          <dd>An hour by weekday heatmap, weekend split, peak hour and late-night share.</dd>
+        </div>
+        <div>
+          <dt>History</dt>
+          <dd>Scrobbles, listening time, daily streaks, a calendar, top albums, recent plays and what is on repeat.</dd>
+        </div>
+        <div>
+          <dt>Social</dt>
+          <dd>Your Discord-linked profile, follows, shouts, recent loves, a leaderboard and taste comparisons.</dd>
+        </div>
+        <div>
+          <dt>Sleeve</dt>
+          <dd>A canvas-generated card in two formats, downloaded as PNG. Nothing is uploaded.</dd>
+        </div>
+      </dl>
+      <p class="aside">
+        Missing data is labeled rather than hidden. Spotify retired audio features for new
+        apps, so the sonic profile falls back to estimates from genre, era and popularity.
+      </p>
+    </section>
+
+    <section class="section" id="bot" aria-labelledby="bot-title">
+      <h2 id="bot-title">The Discord bot</h2>
+      <p>
+        Slash commands only. It does not read message content and needs no privileged
+        intents. Each Discord user links their own Spotify account with <code>/link</code>.
+      </p>
+      <div class="table-scroll" role="region" aria-label="Bot commands" tabindex="0">
+        <table class="commands">
+          <thead>
+            <tr><th scope="col">Command</th><th scope="col">What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>/link</code></td><td>Connect a Spotify account</td></tr>
+            <tr><td><code>/stats [range]</code></td><td>Summary: genre, listening age, obscurity, top artists and tracks</td></tr>
+            <tr><td><code>/top [kind] [range]</code></td><td>Top tracks or artists</td></tr>
+            <tr><td><code>/history [range]</code></td><td>Scrobbles, hours, streaks, top albums, discoveries and listening clock</td></tr>
+            <tr><td><code>/weekly</code></td><td>Last 7 days, compared with the week before</td></tr>
+            <tr><td><code>/profile [user]</code></td><td>Profile, follower counts, loved count and shouts</td></tr>
+            <tr><td><code>/compare user</code></td><td>Compatibility from shared artists, tracks and genres</td></tr>
+            <tr><td><code>/follow user</code></td><td>Follow, unfollow and list people</td></tr>
+            <tr><td><code>/leaderboard</code></td><td>Top listeners by scrobbles, time or loved tracks</td></tr>
+            <tr><td><code>/love</code> <code>/loved</code></td><td>Save the last played track; list loved tracks</td></tr>
+            <tr><td><code>/shout user</code></td><td>Public note on a profile, up to 140 characters</td></tr>
+            <tr><td><code>/recommend</code></td><td>New artists from your top genre</td></tr>
+            <tr><td><code>/demo</code></td><td>Sample stats without linking anything</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="aside">
+        Setup, privacy notes and the rest of the commands are in
+        <a href="https://github.com/Adityaa-patel/spotify-stats/tree/main/bot">bot/README.md</a>.
+      </p>
+    </section>
+
+    <section class="section" id="shared" aria-labelledby="shared-title">
+      <h2 id="shared-title">One account, both places</h2>
+      <p>
+        The bot and the web app share the Spotify account, not a second login. Link Spotify
+        with <code>/link</code> in Discord, then open the Social tab in the web app. The
+        browser sends its Spotify token to the bot; the bot checks it against Spotify and
+        maps it to the linked Discord profile.
+      </p>
+      <p>
+        If the account is not linked in Discord, the page says so. Social data is stored in
+        the bot's SQLite file, including follows, loved tracks and shouts.
+        <code>/unlink confirm:true</code> deletes it for that Discord account.
+      </p>
+    </section>
+
+    <section class="section" id="run" aria-labelledby="run-title">
+      <h2 id="run-title">Run it</h2>
+      <p>
+        Both parts need Node. The bot needs Node 24 because it uses the built-in SQLite
+        module; the web app works on Node 20 or newer.
+      </p>
+
+      <h3>Web app</h3>
+      <div class="code-block">
+        <div class="code-head">
+          <span>terminal</span>
+          <button type="button" class="copy" data-copy="code-web" aria-label="Copy web app commands">Copy</button>
+        </div>
+        <pre id="code-web" tabindex="0"><code>npm install
+cp .env.example .env
+npm run dev</code></pre>
+      </div>
+      <p class="aside">
+        Create a Spotify app and add <code>http://127.0.0.1:5173/callback</code> as a
+        redirect URI. Put the client ID in <code>VITE_SPOTIFY_CLIENT_ID</code>. The sample
+        library needs none of this.
+      </p>
+
+      <h3>Discord bot</h3>
+      <div class="code-block">
+        <div class="code-head">
+          <span>terminal</span>
+          <button type="button" class="copy" data-copy="code-bot" aria-label="Copy Discord bot commands">Copy</button>
+        </div>
+        <pre id="code-bot" tabindex="0"><code>cd bot
+npm install
+cp .env.example .env
+npm run dev</code></pre>
+      </div>
+      <p class="aside">
+        The bot needs <code>DISCORD_TOKEN</code>, a Spotify client ID and secret, a public
+        <code>PUBLIC_BASE_URL</code>, and <code>WEB_ORIGIN</code> set to the web app's
+        origin. For the Social tab, set <code>VITE_BOT_API_URL</code> in the web app's
+        <code>.env</code> to the bot's URL. Docker files are included for both.
+      </p>
+    </section>
+
+    <section class="section" id="limits" aria-labelledby="limits-title">
+      <h2 id="limits-title">Limits</h2>
+      <ul class="limits">
+        <li>Spotify only sends the last 50 recently played tracks. Bot history grows as the bot is used; the web app's local history grows as you open it.</li>
+        <li>Spotify Development Mode allows 25 users. Add people in the dashboard or the API returns an error the bot explains.</li>
+        <li>Top artists and tracks are capped at 50 per range by Spotify.</li>
+        <li>Audio features are estimated when Spotify refuses them; the interface labels that.</li>
+        <li>There is no hosted service. Run your own bot and web build, or use the sample library.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <p>MIT licensed. Not affiliated with Spotify.</p>
+      <p>
+        <a href="https://github.com/Adityaa-patel/spotify-stats">GitHub</a>
+        <span aria-hidden="true"> · </span>
+        <a href="https://github.com/Adityaa-patel/spotify-stats/tree/main/bot">Bot</a>
+        <span aria-hidden="true"> · </span>
+        <a href="https://github.com/Adityaa-patel/spotify-stats#readme">Docs</a>
+      </p>
+    </div>
+  </footer>
+
+  <div class="copy-status" id="copy-status" role="status" aria-live="polite"></div>
+  <script src="site.js"></script>
+</body>
+</html>
