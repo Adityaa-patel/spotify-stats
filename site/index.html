@@ -123,8 +123,7 @@
         maps it to the linked Discord profile.
       </p>
       <p>
-        If the account is not linked in Discord, the page says so. Social data is stored in
-        the bot's SQLite file, including follows, loved tracks and shouts.
+        Social data lives in the bot's SQLite file: follows, loved tracks and shouts.
         <code>/unlink confirm:true</code> deletes it for that Discord account.
       </p>
     </section>
@@ -167,7 +166,7 @@ npm run dev</code></pre>
         The bot needs <code>DISCORD_TOKEN</code>, a Spotify client ID and secret, a public
         <code>PUBLIC_BASE_URL</code>, and <code>WEB_ORIGIN</code> set to the web app's
         origin. For the Social tab, set <code>VITE_BOT_API_URL</code> in the web app's
-        <code>.env</code> to the bot's URL. Docker files are included for both.
+        <code>.env</code> to the bot's URL. The bot ships with a Dockerfile.
       </p>
     </section>
 
