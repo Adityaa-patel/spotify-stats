@@ -67,6 +67,22 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_shouts_target ON shouts(target_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS web_sessions (
+    id_hash      TEXT PRIMARY KEY,
+    spotify_id   TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    secret       TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS web_login_states (
+    state        TEXT PRIMARY KEY,
+    verifier     TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    expires_at   INTEGER NOT NULL
+  );
 `);
 
 function userFromRow(row: Record<string, unknown>): UserRow {
@@ -209,6 +225,118 @@ export function consumeState(state: string): string | null {
   db.prepare("DELETE FROM states WHERE state = ?").run(state);
   if (Number(row.expires_at) < Date.now()) return null;
   return String(row.discord_id);
+}
+
+export interface WebLoginStateRow {
+  state: string;
+  verifier: string;
+  redirectUri: string;
+  expiresAt: number;
+}
+
+export function createWebLoginState(
+  state: string,
+  verifier: string,
+  redirectUri: string,
+  ttlMs: number
+): void {
+  const now = Date.now();
+  db.prepare("DELETE FROM web_login_states WHERE expires_at < ?").run(now);
+  db.prepare(
+    "INSERT INTO web_login_states (state, verifier, redirect_uri, expires_at) VALUES (?, ?, ?, ?)"
+  ).run(state, verifier, redirectUri, now + ttlMs);
+}
+
+/** Single use: the row is deleted whether or not it had expired. */
+export function consumeWebLoginState(state: string): WebLoginStateRow | null {
+  const row = db
+    .prepare("SELECT verifier, redirect_uri, expires_at FROM web_login_states WHERE state = ?")
+    .get(state) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  db.prepare("DELETE FROM web_login_states WHERE state = ?").run(state);
+  if (Number(row.expires_at) < Date.now()) return null;
+  return {
+    state,
+    verifier: String(row.verifier),
+    redirectUri: String(row.redirect_uri),
+    expiresAt: Number(row.expires_at),
+  };
+}
+
+export interface WebSessionRow {
+  idHash: string;
+  spotifyId: string;
+  displayName: string;
+  secret: string;
+  expiresAt: number;
+}
+
+function webSessionFromRow(row: Record<string, unknown>): WebSessionRow {
+  return {
+    idHash: String(row.id_hash),
+    spotifyId: String(row.spotify_id),
+    displayName: String(row.display_name),
+    secret: String(row.secret),
+    expiresAt: Number(row.expires_at),
+  };
+}
+
+export function createWebSession(
+  idHash: string,
+  spotifyId: string,
+  displayName: string,
+  secret: string,
+  ttlMs: number
+): void {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO web_sessions (id_hash, spotify_id, display_name, secret, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(idHash, spotifyId, displayName, secret, now, now + ttlMs);
+}
+
+export function getWebSession(idHash: string): WebSessionRow | null {
+  const row = db
+    .prepare(
+      "SELECT id_hash, spotify_id, display_name, secret, expires_at FROM web_sessions WHERE id_hash = ?"
+    )
+    .get(idHash) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const session = webSessionFromRow(row);
+  if (session.expiresAt <= Date.now()) {
+    db.prepare("DELETE FROM web_sessions WHERE id_hash = ?").run(idHash);
+    return null;
+  }
+  return session;
+}
+
+/** Compare-and-swap on the sealed token blob, matching updateUserSecret. */
+export function updateWebSessionSecret(
+  idHash: string,
+  expectedSecret: string,
+  nextSecret: string
+): boolean {
+  const result = db
+    .prepare("UPDATE web_sessions SET secret = ? WHERE id_hash = ? AND secret = ?")
+    .run(nextSecret, idHash, expectedSecret);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export function touchWebSession(idHash: string, ttlMs: number): void {
+  db.prepare("UPDATE web_sessions SET expires_at = ? WHERE id_hash = ?").run(
+    Date.now() + ttlMs,
+    idHash
+  );
+}
+
+export function deleteWebSession(idHash: string): void {
+  db.prepare("DELETE FROM web_sessions WHERE id_hash = ?").run(idHash);
+}
+
+export function purgeExpiredWebData(): void {
+  const now = Date.now();
+  db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?").run(now);
+  db.prepare("DELETE FROM web_login_states WHERE expires_at < ?").run(now);
 }
 
 export function insertPlays(discordId: string, rows: PlayRow[]): void {

@@ -269,7 +269,8 @@ async function profileFor(user: UserRow, range: Range) {
 export async function handleSocialApi(
   request: IncomingMessage,
   response: ServerResponse,
-  url: URL
+  url: URL,
+  verifiedIdentity?: { spotifyId: string; name: string }
 ): Promise<void> {
   applyCors(request, response);
 
@@ -280,24 +281,27 @@ export async function handleSocialApi(
   }
 
   try {
-    const header = request.headers.authorization ?? "";
-    if (!header.toLowerCase().startsWith("bearer ")) {
-      throw new ApiError("Missing Spotify token.", 401);
+    let identity = verifiedIdentity;
+    if (!identity) {
+      const header = request.headers.authorization ?? "";
+      if (!header.toLowerCase().startsWith("bearer ")) {
+        throw new ApiError("Missing Spotify token.", 401);
+      }
+      const token = header.slice(7).trim();
+      if (!token) throw new ApiError("Missing Spotify token.", 401);
+
+      // Pre-auth budget per IP, checked before any upstream Spotify call, so
+      // random-token floods cannot use this endpoint as a proxy.
+      checkWindow(
+        authAttempts,
+        request.socket.remoteAddress ?? "unknown",
+        300,
+        60_000,
+        "Too many sign-in attempts. Slow down for a minute."
+      );
+
+      identity = await verifySpotifyToken(token);
     }
-    const token = header.slice(7).trim();
-    if (!token) throw new ApiError("Missing Spotify token.", 401);
-
-    // Pre-auth budget per IP, checked before any upstream Spotify call, so
-    // random-token floods cannot use this endpoint as a proxy.
-    checkWindow(
-      authAttempts,
-      request.socket.remoteAddress ?? "unknown",
-      300,
-      60_000,
-      "Too many sign-in attempts. Slow down for a minute."
-    );
-
-    const identity = await verifySpotifyToken(token);
     checkRate(identity.spotifyId);
     const self = getUserBySpotifyId(identity.spotifyId);
 

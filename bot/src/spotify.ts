@@ -88,7 +88,7 @@ function basicAuth(): string {
   return Buffer.from(`${config.spotifyClientId}:${config.spotifyClientSecret}`).toString("base64");
 }
 
-async function requestTokens(body: Record<string, string>): Promise<Tokens> {
+export async function requestTokens(body: Record<string, string>): Promise<Tokens> {
   const response = await fetch(`${ACCOUNTS}/api/token`, {
     method: "POST",
     headers: {
@@ -118,7 +118,7 @@ async function requestTokens(body: Record<string, string>): Promise<Tokens> {
   };
 }
 
-async function fetchProfile(accessToken: string): Promise<SpotifyProfile> {
+export async function fetchProfile(accessToken: string): Promise<SpotifyProfile> {
   const response = await fetch(`${API}/me`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(15_000),

@@ -85,6 +85,9 @@ async function main(): Promise<void> {
     console.log(`[crypto] resealed ${migrated} stored Spotify token(s)`);
   }
   httpServer = startServer();
+  if (!config.discordToken) {
+    throw new Error("Missing required environment variable: DISCORD_TOKEN (or run `npm run serve` for the web server only)");
+  }
   await client.login(config.discordToken);
 }
 

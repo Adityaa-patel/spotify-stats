@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Dataset, Range } from "../types";
 import { RANGE_LABEL, formatListeningTime, formatNumber } from "../lib/format";
-import { getAccessToken } from "../lib/spotify";
 import {
-  botApiConfigured,
   fetchComparison,
   fetchLeaderboard,
   fetchRecent,
@@ -14,7 +12,6 @@ import {
   followUser,
   loveTrack,
   sendShout,
-  SocialApiError,
   tasteLabel,
   unfollowUser,
   type Comparison,
@@ -59,9 +56,7 @@ function safeSpotifyUrl(url: string): string | null {
 }
 
 export function Social({ dataset, range }: SocialProps) {
-  const configured = botApiConfigured();
   const [me, setMe] = useState<SocialMe | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [board, setBoard] = useState<LeaderboardRow[]>([]);
   const [metric, setMetric] = useState<LeaderboardMetric>("scrobbles");
   const [users, setUsers] = useState<SocialUser[]>([]);
@@ -82,17 +77,17 @@ export function Social({ dataset, range }: SocialProps) {
   const compareRequestRef = useRef(0);
 
   useEffect(() => {
-    if (!configured || dataset.mode !== "live") return;
+    if (dataset.mode !== "live") return;
 
     let active = true;
     void (async () => {
       setLoading(true);
       setError(null);
       try {
-        const access = await getAccessToken();
-        const profile = await fetchSocialMe(access, range);
+        // Same-origin calls; the server has the session cookie, the browser
+        // has no Spotify token to send.
+        const profile = await fetchSocialMe(range);
         if (!active) return;
-        setToken(access);
         setMe(profile);
         setTarget("");
         setComparison(null);
@@ -100,10 +95,10 @@ export function Social({ dataset, range }: SocialProps) {
 
         if (profile.linked) {
           const [leaderboard, linkedUsers, recentPlays, chart] = await Promise.all([
-            fetchLeaderboard(access, metric),
-            fetchSocialUsers(access),
-            fetchRecent(access),
-            fetchWeekly(access),
+            fetchLeaderboard(metric),
+            fetchSocialUsers(),
+            fetchRecent(),
+            fetchWeekly(),
           ]);
           if (!active) return;
           setBoard(leaderboard.rows);
@@ -118,11 +113,7 @@ export function Social({ dataset, range }: SocialProps) {
         }
       } catch (caught) {
         if (!active) return;
-        setError(
-          caught instanceof SocialApiError || caught instanceof Error
-            ? caught.message
-            : "Could not reach the bot API."
-        );
+        setError(caught instanceof Error ? caught.message : "Could not reach the bot API.");
         setMe(null);
       } finally {
         if (active) setLoading(false);
@@ -132,15 +123,15 @@ export function Social({ dataset, range }: SocialProps) {
     return () => {
       active = false;
     };
-  }, [configured, dataset.mode, dataset.user.id, range, metric, reload]);
+  }, [dataset.mode, dataset.user.id, range, metric, reload]);
 
   async function compare() {
-    if (!token || !target) return;
+    if (!target) return;
     const request = (compareRequestRef.current += 1);
     setComparing(true);
     setError(null);
     try {
-      const result = await fetchComparison(token, target, range);
+      const result = await fetchComparison(target, range);
       if (request === compareRequestRef.current) setComparison(result);
     } catch (caught) {
       if (request === compareRequestRef.current) {
@@ -152,12 +143,11 @@ export function Social({ dataset, range }: SocialProps) {
   }
 
   async function openProfile(discordId: string) {
-    if (!token) return;
     const request = (profileRequestRef.current += 1);
     setViewedLoading(true);
     setError(null);
     try {
-      const profile = await fetchUserProfile(token, discordId, range);
+      const profile = await fetchUserProfile(discordId, range);
       // A slower earlier click must not overwrite the profile opened last.
       if (request === profileRequestRef.current) setViewed(profile);
     } catch (caught) {
@@ -170,13 +160,12 @@ export function Social({ dataset, range }: SocialProps) {
   }
 
   async function toggleFollow(user: SocialUser) {
-    if (!token) return;
     setFollowBusy(true);
     setError(null);
     try {
       const result = user.following
-        ? await unfollowUser(token, user.discordId)
-        : await followUser(token, user.discordId);
+        ? await unfollowUser(user.discordId)
+        : await followUser(user.discordId);
       setUsers((current) =>
         current.map((item) =>
           item.discordId === user.discordId ? { ...item, following: result.following } : item
@@ -193,9 +182,9 @@ export function Social({ dataset, range }: SocialProps) {
   }
 
   async function love(item: RecentPlay) {
-    if (!token || item.loved) return;
+    if (item.loved) return;
     try {
-      await loveTrack(token, item.track.id);
+      await loveTrack(item.track.id);
       setRecent((current) =>
         current.map((entry) =>
           entry.track.id === item.track.id ? { ...entry, loved: true } : entry
@@ -208,27 +197,18 @@ export function Social({ dataset, range }: SocialProps) {
 
   async function submitShout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token || !viewed || !shout.trim() || shoutBusy) return;
+    if (!viewed || !shout.trim() || shoutBusy) return;
     setShoutBusy(true);
     setError(null);
     try {
-      await sendShout(token, viewed.discordId, shout.trim());
+      await sendShout(viewed.discordId, shout.trim());
       setShout("");
-      setViewed(await fetchUserProfile(token, viewed.discordId, range));
+      setViewed(await fetchUserProfile(viewed.discordId, range));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not leave the shout.");
     } finally {
       setShoutBusy(false);
     }
-  }
-
-  if (!configured) {
-    return (
-      <EmptyState
-        title="Social data needs the bot API"
-        hint="Set VITE_BOT_API_URL to the public URL of the Discord bot, then rebuild the web app. The bot exposes /api/social/* for this page."
-      />
-    );
   }
 
   if (dataset.mode !== "live") {

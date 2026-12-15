@@ -1,19 +1,14 @@
-import type { Artist, AudioFeatures, Dataset, HistoryEntry, Range, Tokens, Track } from "../types";
+import type { Artist, AudioFeatures, Dataset, HistoryEntry, Range, Track } from "../types";
 import { yearOf } from "./format";
 import { entryFromTrack, loadStoredHistory, mergeHistory, saveStoredHistory } from "./history";
 
-const API_BASE = "https://api.spotify.com/v1";
-const ACCOUNTS_BASE = "https://accounts.spotify.com";
-const TOKEN_KEY = "spotify-stats:tokens";
-const VERIFIER_KEY = "spotify-stats:verifier";
-const STATE_KEY = "spotify-stats:state";
-const CLIENT_KEY = "spotify-stats:client-id";
 const REQUEST_TIMEOUT = 15_000;
-
-const SCOPES = [
-  "user-top-read",
-  "user-read-recently-played",
-  "user-read-private",
+const SPOTIFY_PROXY = "/api/web/spotify";
+const LEGACY_LOCAL_KEYS = [
+  "spotify-stats:tokens",
+  "spotify-stats:verifier",
+  "spotify-stats:state",
+  "spotify-stats:client-id",
 ];
 
 export class SpotifyError extends Error {
@@ -34,7 +29,7 @@ export function describeSpotifyError(error: unknown): string {
   const status = error instanceof SpotifyError ? error.status : 0;
 
   if (lower.includes("invalid_client")) {
-    return "Spotify rejected the client ID. Check it in the login setup.";
+    return "Spotify rejected the server's client credentials. Check SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.";
   }
   if (lower.includes("redirect_uri")) {
     return "The redirect URI does not match the one registered in the Spotify app.";
@@ -42,7 +37,7 @@ export function describeSpotifyError(error: unknown): string {
   if (lower.includes("invalid_grant") || lower.includes("expired")) {
     return "Spotify sign-in expired. Start the login again.";
   }
-  if (lower.includes("access_denied")) {
+  if (lower.includes("access_denied") || lower.includes("cancelled")) {
     return "Spotify access was cancelled.";
   }
   if (
@@ -59,361 +54,120 @@ export function describeSpotifyError(error: unknown): string {
   return message || "Something went wrong. Try again.";
 }
 
-async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
-  try {
-    return await fetch(input, { ...init, signal: controller.signal });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new SpotifyError("Spotify did not respond in time. Check your connection.", 0);
-    }
-    throw error;
-  } finally {
-    window.clearTimeout(timer);
-  }
+export interface SessionInfo {
+  authenticated: boolean;
+  configured: boolean;
+  redirectUri: string;
+  spotifyName: string | null;
 }
 
-/* ------------------------------------------------------------------ config */
+function fallbackSessionInfo(): SessionInfo {
+  return {
+    authenticated: false,
+    configured: false,
+    redirectUri: `${window.location.origin}/auth/web/callback`,
+    spotifyName: null,
+  };
+}
 
-function storageGet(key: string): string | null {
+/** Clear auth artifacts left by older versions that kept tokens in the
+ *  browser. History stays (it is local data, not credentials). */
+export function clearLegacyAuthStorage(): void {
   try {
-    return localStorage.getItem(key);
+    for (const key of LEGACY_LOCAL_KEYS) localStorage.removeItem(key);
   } catch {
-    return null;
+    /* ignore */
   }
-}
-
-function storageSet(key: string, value: string): void {
   try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* storage may be unavailable; the session just won't persist */
-  }
-}
-
-function storageRemove(key: string): void {
-  try {
-    localStorage.removeItem(key);
+    sessionStorage.removeItem("spotify-stats:verifier");
+    sessionStorage.removeItem("spotify-stats:state");
   } catch {
     /* ignore */
   }
 }
 
-function sessionSet(key: string, value: string): void {
+export async function fetchSessionInfo(): Promise<SessionInfo> {
   try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    throw new Error("Browser storage is unavailable. Enable storage or cookies to sign in.");
-  }
-}
-
-function sessionGet(key: string): string | null {
-  try {
-    return sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function getClientId(): string {
-  const stored = storageGet(CLIENT_KEY)?.trim();
-  return stored || (import.meta.env.VITE_SPOTIFY_CLIENT_ID ?? "").trim();
-}
-
-export function setClientId(value: string): void {
-  const trimmed = value.trim();
-  if (trimmed) storageSet(CLIENT_KEY, trimmed);
-  else storageRemove(CLIENT_KEY);
-}
-
-export function redirectUri(): string {
-  return `${window.location.origin}/callback`;
-}
-
-export function isConfigured(): boolean {
-  return getClientId().length > 0;
-}
-
-/* -------------------------------------------------------------------- auth */
-
-function randomString(bytes = 48): string {
-  const buffer = new Uint8Array(bytes);
-  crypto.getRandomValues(buffer);
-  return Array.from(buffer, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function base64Url(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-export async function beginLogin(): Promise<void> {
-  const clientId = getClientId();
-  if (!clientId) {
-    throw new Error("Add a Spotify client ID before connecting.");
-  }
-  if (!window.crypto?.subtle) {
-    throw new Error("Spotify login needs HTTPS or localhost.");
-  }
-
-  const verifier = randomString();
-  const state = randomString(16);
-  sessionSet(VERIFIER_KEY, verifier);
-  sessionSet(STATE_KEY, state);
-
-  const challenge = base64Url(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
-  );
-
-  const params = new URLSearchParams({
-    client_id: clientId,
-    response_type: "code",
-    redirect_uri: redirectUri(),
-    code_challenge_method: "S256",
-    code_challenge: challenge,
-    state,
-    scope: SCOPES.join(" "),
-    show_dialog: "true",
-  });
-
-  window.location.assign(`${ACCOUNTS_BASE}/authorize?${params.toString()}`);
-}
-
-interface TokenPayload {
-  access_token: string;
-  refresh_token?: string;
-  expires_in: number;
-}
-
-async function requestTokens(body: Record<string, string>): Promise<Tokens> {
-  const response = await fetchWithTimeout(`${ACCOUNTS_BASE}/api/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(body).toString(),
-  });
-
-  if (!response.ok) {
-    let message = "Spotify rejected the login. Check the client ID and redirect URI.";
-    try {
-      const data = (await response.json()) as { error?: string; error_description?: string };
-      const parts = [data.error, data.error_description].filter(Boolean);
-      if (parts.length) message = parts.join(": ");
-    } catch {
-      /* keep the friendly default */
-    }
-    throw new SpotifyError(message, response.status);
-  }
-
-  const payload = (await response.json()) as TokenPayload;
-  return {
-    accessToken: payload.access_token,
-    refreshToken: payload.refresh_token ?? null,
-    expiresAt: Date.now() + payload.expires_in * 1000,
-  };
-}
-
-function equalStrings(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
-  }
-  return diff === 0;
-}
-
-export async function handleCallback(): Promise<boolean> {
-  const params = new URLSearchParams(window.location.search);
-  const error = params.get("error");
-  const code = params.get("code");
-
-  // The verifier is single-use: clear it on every path out, not just success,
-  // so a failed exchange cannot leave a reusable code+verifier pair behind.
-  const cleanup = (): void => {
-    try {
-      sessionStorage.removeItem(VERIFIER_KEY);
-      sessionStorage.removeItem(STATE_KEY);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  if (error) {
-    cleanup();
-    throw new Error(
-      error === "access_denied" ? "Spotify access was cancelled." : `Spotify login failed: ${error}`
-    );
-  }
-  if (!code) return false;
-
-  const verifier = sessionGet(VERIFIER_KEY);
-  const expectedState = sessionGet(STATE_KEY);
-  const state = params.get("state");
-
-  if (!verifier || !expectedState || !state || !equalStrings(state, expectedState)) {
-    cleanup();
-    throw new Error("Login state did not match. Start the login again.");
-  }
-
-  try {
-    const tokens = await requestTokens({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri(),
-      client_id: getClientId(),
-      code_verifier: verifier,
+    const response = await fetch("/api/web/session", {
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(5000),
     });
-
-    saveTokens(tokens);
-    window.history.replaceState({}, "", "/");
-    return true;
-  } finally {
-    cleanup();
-  }
-}
-
-function saveTokens(tokens: Tokens): void {
-  storageSet(TOKEN_KEY, JSON.stringify(tokens));
-}
-
-export function hasTokens(): boolean {
-  const tokens = readTokens();
-  return Boolean(tokens?.accessToken);
-}
-
-function readTokens(): Tokens | null {
-  const raw = storageGet(TOKEN_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<Tokens>;
-    if (!parsed.accessToken || !parsed.expiresAt) return null;
+    if (!response.ok) return fallbackSessionInfo();
+    const data = (await response.json()) as Partial<SessionInfo>;
     return {
-      accessToken: parsed.accessToken,
-      refreshToken: parsed.refreshToken ?? null,
-      expiresAt: parsed.expiresAt,
+      authenticated: Boolean(data.authenticated),
+      configured: Boolean(data.configured),
+      redirectUri:
+        typeof data.redirectUri === "string" && data.redirectUri
+          ? data.redirectUri
+          : fallbackSessionInfo().redirectUri,
+      spotifyName: typeof data.spotifyName === "string" ? data.spotifyName : null,
     };
   } catch {
-    return null;
+    return fallbackSessionInfo();
   }
 }
 
-let refreshInFlight: Promise<Tokens> | null = null;
-
-async function refreshTokens(tokens: Tokens): Promise<Tokens> {
-  if (!tokens.refreshToken) throw new SpotifyError("Your Spotify session expired.", 401);
-
-  if (!refreshInFlight) {
-    refreshInFlight = requestTokens({
-      grant_type: "refresh_token",
-      refresh_token: tokens.refreshToken,
-      client_id: getClientId(),
-    }).finally(() => {
-      refreshInFlight = null;
-    });
-  }
-
-  return refreshInFlight;
+/** Start the server-side login flow. The server stores tokens and sets an
+ *  HttpOnly cookie; nothing credential-like is written by this app. */
+export function beginLogin(): void {
+  window.location.assign("/auth/web/login");
 }
 
-/** Only a 400/401 from the token endpoint means the grant is dead. Timeouts,
- *  DNS failures, 429s and 5xx are transient and must not delete a still-valid
- *  refresh token. */
-function isFatalAuthError(error: unknown): boolean {
-  return error instanceof SpotifyError && (error.status === 400 || error.status === 401);
-}
-
-/** Save only if storage still holds the refresh token we started from.
- *  Another tab may have rotated it meanwhile; overwriting would resurrect
- *  the dead token and lose the live one. */
-function saveTokensIfUnchanged(expectedRefreshToken: string | null, next: Tokens): void {
-  const current = readTokens();
-  if (current && current.refreshToken !== expectedRefreshToken) return;
-  saveTokens(next);
-}
-
-function logoutIfUnchanged(expectedRefreshToken: string | null): void {
-  const current = readTokens();
-  if (current && current.refreshToken !== expectedRefreshToken) return;
-  storageRemove(TOKEN_KEY);
-}
-
-/** If another tab refreshed successfully while we were failing, prefer its
- *  tokens over erroring out. */
-function freshStoredAccessToken(exceptRefreshToken: string | null): string | null {
-  const stored = readTokens();
-  if (!stored || stored.refreshToken === exceptRefreshToken) return null;
-  return Date.now() < stored.expiresAt - 60_000 ? stored.accessToken : null;
-}
-
-export async function getAccessToken(options: { forceRefresh?: boolean } = {}): Promise<string> {
-  const tokens = readTokens();
-  if (!tokens) throw new SpotifyError("Connect Spotify to continue.", 401);
-
-  if (!options.forceRefresh && Date.now() < tokens.expiresAt - 60_000) return tokens.accessToken;
-
+export async function logout(): Promise<void> {
   try {
-    const refreshed = await refreshTokens(tokens);
-    const next: Tokens = {
-      ...refreshed,
-      refreshToken: refreshed.refreshToken ?? tokens.refreshToken,
-    };
-    saveTokensIfUnchanged(tokens.refreshToken, next);
-    return freshStoredAccessToken(tokens.refreshToken) ?? next.accessToken;
-  } catch (error) {
-    const otherTab = freshStoredAccessToken(tokens.refreshToken);
-    if (otherTab) return otherTab;
-    if (isFatalAuthError(error)) logoutIfUnchanged(tokens.refreshToken);
-    throw error;
+    await fetch("/api/web/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    /* the local view is cleared regardless */
   }
 }
 
-export function logout(): void {
-  storageRemove(TOKEN_KEY);
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await response.json()) as { error?: string; message?: string };
+    if (typeof data.error === "string" && data.error) return data.error;
+    if (typeof data.message === "string" && data.message) return data.message;
+  } catch {
+    /* keep the fallback */
+  }
+  return fallback;
 }
-
-/* --------------------------------------------------------------------- api */
 
 async function spotifyFetch<T>(path: string): Promise<T> {
-  let token = await getAccessToken();
-  let response = await fetchWithTimeout(`${API_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${SPOTIFY_PROXY}${path}`, {
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new SpotifyError("The server did not respond in time. Check that it is running.", 0);
+    }
+    throw new SpotifyError("Could not reach the server. Check that it is running.", 0);
+  }
 
   if (response.status === 401) {
-    // Rejected despite the local expiry check (clock skew, revocation).
-    // Force one refresh and retry once instead of destroying the session
-    // on the first 401; getAccessToken logs out only on a fatal grant error.
-    token = await getAccessToken({ forceRefresh: true });
-    response = await fetchWithTimeout(`${API_BASE}${path}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (response.status === 401) {
-      throw new SpotifyError("Spotify session expired. Connect again.", 401);
-    }
+    throw new SpotifyError("Spotify session expired. Connect again.", 401);
   }
   if (response.status === 429) {
-    const retry = Number(response.headers.get("Retry-After") ?? "2");
-    throw new SpotifyError(
-      `Spotify rate limit hit. Try again in ${Number.isFinite(retry) ? retry : 2}s.`,
-      429
-    );
+    const message = await readErrorMessage(response, "Spotify rate limit hit. Try again shortly.");
+    throw new SpotifyError(message, 429);
   }
   if (!response.ok) {
-    let message = `Spotify request failed (${response.status}).`;
-    try {
-      const data = (await response.json()) as { error?: { message?: string } };
-      if (data.error?.message) message = data.error.message;
-    } catch {
-      /* keep the status message */
-    }
-    throw new SpotifyError(message, response.status);
+    const fallback = `Spotify request failed (${response.status}).`;
+    throw new SpotifyError(await readErrorMessage(response, fallback), response.status);
   }
 
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new SpotifyError("The server returned an unreadable response. Check that the bot server is running.", 502);
+  }
 }
 
 /* ---------------------------------------------------------------- mapping */

@@ -1,30 +1,6 @@
 import type { Range } from "../types";
-import { getAccessToken } from "./spotify";
 
-const rawBase = (import.meta.env.VITE_BOT_API_URL ?? "").replace(/\/+$/, "");
-
-/** The access token is sent to this origin as a Bearer token, so plain HTTP
- *  is only acceptable on loopback. Anything else disables the Social tab
- *  instead of leaking the token in cleartext. */
-function isSecureBotBase(value: string): boolean {
-  if (!value) return false;
-  try {
-    const url = new URL(value);
-    return (
-      url.protocol === "https:" ||
-      url.hostname === "localhost" ||
-      url.hostname === "127.0.0.1"
-    );
-  } catch {
-    return false;
-  }
-}
-
-const base = isSecureBotBase(rawBase) ? rawBase : "";
-
-export function botApiConfigured(): boolean {
-  return Boolean(base);
-}
+const BASE = "/api/social";
 
 export class SocialApiError extends Error {
   status: number;
@@ -142,118 +118,100 @@ export interface Comparison {
   sharedGenres: string[];
 }
 
-async function socialFetch<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
-  if (!base) throw new SocialApiError("The bot API URL is not configured.");
-
-  // Prefer a freshly read token over the caller's possibly stale copy;
-  // the passed token is only a fallback if storage is unavailable.
-  let current = token;
+/** Same-origin call. The server authenticates with the HttpOnly session
+ *  cookie; the browser never holds a Spotify token. */
+async function socialFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
   try {
-    current = await getAccessToken();
-  } catch {
-    current = token;
-  }
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const response = await fetch(`${base}${path}`, {
+    response = await fetch(`${BASE}${path}`, {
       ...init,
+      credentials: "same-origin",
       headers: {
-        Authorization: `Bearer ${current}`,
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         ...(init.headers ?? {}),
       },
       signal: AbortSignal.timeout(15_000),
     });
-
-    if (response.status === 401 && attempt === 0) {
-      current = await getAccessToken();
-      continue;
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new SocialApiError("The bot server did not respond in time.");
     }
-
-    if (!response.ok) {
-      let message = `The bot API returned ${response.status}.`;
-      try {
-        const data = (await response.json()) as { error?: string };
-        if (data.error) message = data.error;
-      } catch {
-        /* keep the status message */
-      }
-      throw new SocialApiError(message, response.status);
-    }
-
-    return (await response.json()) as T;
+    throw new SocialApiError("Could not reach the bot server. Check that it is running.");
   }
 
-  throw new SocialApiError("Spotify session expired.");
+  if (!response.ok) {
+    let message =
+      response.status === 401
+        ? "Spotify session expired. Connect again."
+        : `The bot API returned ${response.status}.`;
+    try {
+      const data = (await response.json()) as { error?: string };
+      if (data.error) message = data.error;
+    } catch {
+      /* keep the status message */
+    }
+    throw new SocialApiError(message, response.status);
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new SocialApiError("The bot API returned an unreadable response.", 502);
+  }
 }
 
-export function fetchSocialMe(token: string, range: Range): Promise<SocialMe> {
-  return socialFetch<SocialMe>(`/api/social/me?range=${range}`, token);
+export function fetchSocialMe(range: Range): Promise<SocialMe> {
+  return socialFetch<SocialMe>(`/me?range=${range}`);
 }
 
 export type LeaderboardMetric = "scrobbles" | "hours" | "loved";
 
 export function fetchLeaderboard(
-  token: string,
   metric: LeaderboardMetric
 ): Promise<{ metric: string; rows: LeaderboardRow[] }> {
-  return socialFetch(`/api/social/leaderboard?metric=${metric}`, token);
+  return socialFetch(`/leaderboard?metric=${metric}`);
 }
 
-export function fetchSocialUsers(token: string): Promise<{ users: SocialUser[] }> {
-  return socialFetch(`/api/social/users`, token);
+export function fetchSocialUsers(): Promise<{ users: SocialUser[] }> {
+  return socialFetch(`/users`);
 }
 
-export function fetchUserProfile(
-  token: string,
-  discordId: string,
-  range: Range
-): Promise<SocialProfile> {
-  return socialFetch(`/api/social/profile/${encodeURIComponent(discordId)}?range=${range}`, token);
+export function fetchUserProfile(discordId: string, range: Range): Promise<SocialProfile> {
+  return socialFetch(`/profile/${encodeURIComponent(discordId)}?range=${range}`);
 }
 
-export function followUser(token: string, discordId: string): Promise<{ following: boolean }> {
-  return socialFetch(`/api/social/follow/${encodeURIComponent(discordId)}`, token, {
-    method: "POST",
-  });
+export function followUser(discordId: string): Promise<{ following: boolean }> {
+  return socialFetch(`/follow/${encodeURIComponent(discordId)}`, { method: "POST" });
 }
 
-export function unfollowUser(token: string, discordId: string): Promise<{ following: boolean }> {
-  return socialFetch(`/api/social/unfollow/${encodeURIComponent(discordId)}`, token, {
-    method: "POST",
-  });
+export function unfollowUser(discordId: string): Promise<{ following: boolean }> {
+  return socialFetch(`/unfollow/${encodeURIComponent(discordId)}`, { method: "POST" });
 }
 
-export function sendShout(token: string, discordId: string, message: string): Promise<{ ok: boolean }> {
-  return socialFetch(`/api/social/shout/${encodeURIComponent(discordId)}`, token, {
+export function sendShout(discordId: string, message: string): Promise<{ ok: boolean }> {
+  return socialFetch(`/shout/${encodeURIComponent(discordId)}`, {
     method: "POST",
     body: JSON.stringify({ message }),
   });
 }
 
-export function fetchRecent(token: string): Promise<{ recent: RecentPlay[] }> {
-  return socialFetch(`/api/social/recent`, token);
+export function fetchRecent(): Promise<{ recent: RecentPlay[] }> {
+  return socialFetch(`/recent`);
 }
 
-export function loveTrack(token: string, trackId: string): Promise<{ loved: boolean }> {
-  return socialFetch(`/api/social/love`, token, {
+export function loveTrack(trackId: string): Promise<{ loved: boolean }> {
+  return socialFetch(`/love`, {
     method: "POST",
     body: JSON.stringify({ trackId }),
   });
 }
 
-export function fetchWeekly(token: string): Promise<{ chart: WeeklyChart }> {
-  return socialFetch(`/api/social/weekly`, token);
+export function fetchWeekly(): Promise<{ chart: WeeklyChart }> {
+  return socialFetch(`/weekly`);
 }
 
-export function fetchComparison(
-  token: string,
-  discordId: string,
-  range: Range
-): Promise<Comparison> {
-  return socialFetch(
-    `/api/social/compare/${encodeURIComponent(discordId)}?range=${range}`,
-    token
-  );
+export function fetchComparison(discordId: string, range: Range): Promise<Comparison> {
+  return socialFetch(`/compare/${encodeURIComponent(discordId)}?range=${range}`);
 }
 
 export function tasteLabel(score: number): string {

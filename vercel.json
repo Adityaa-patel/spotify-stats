@@ -11,7 +11,7 @@
         { "key": "X-Robots-Tag", "value": "noindex" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; img-src 'self' data: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; font-src https://fonts.gstatic.com; connect-src 'self' https://api.spotify.com https://accounts.spotify.com; media-src https://p.scdn.co https://*.scdn.co https://*.spotifycdn.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+          "value": "default-src 'self'; img-src 'self' data: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self'; media-src https://p.scdn.co https://*.scdn.co https://*.spotifycdn.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         }
       ]
     }

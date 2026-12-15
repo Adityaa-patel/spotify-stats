@@ -1,8 +1,9 @@
 # spotify-stats-bot
 
-Discord bot for spotify-stats. Slash commands only, no privileged intents.
-Each Discord user links their own Spotify account. Data lives in SQLite under
-`./data`.
+Discord bot and web server for spotify-stats. It also acts as the web app's
+backend-for-frontend: Spotify login, encrypted token storage, an HttpOnly
+session cookie, the Spotify proxy and the social API. Slash commands only, no
+privileged intents. Data lives in SQLite under `./data`.
 
 ## Commands
 
@@ -37,43 +38,75 @@ public. Ranges are 4 weeks, 6 months or all time.
 1. Create a Discord application, put its bot token in `DISCORD_TOKEN`, and
    invite it with `bot` and `applications.commands`:
    `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot%20applications.commands&permissions=0`
+   (skip for `npm run serve`, the web server only).
 2. Set `DISCORD_GUILD_ID` during development so commands register immediately.
-3. Create a Spotify app with `PUBLIC_BASE_URL/auth/callback` as a redirect URI
-   and fill in `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`.
-4. Set `WEB_ORIGIN` to the web app's origin for the social API.
+3. Create a Spotify app and fill in `SPOTIFY_CLIENT_ID`,
+   `SPOTIFY_CLIENT_SECRET`, `PUBLIC_BASE_URL` and `TOKEN_KEY`. Add these
+   redirect URIs:
+   - `${PUBLIC_BASE_URL}/auth/web/callback` (web app)
+   - `${PUBLIC_BASE_URL}/auth/callback` (Discord `/link`)
+   - local web dev through Vite: `http://127.0.0.1:5173/auth/web/callback` and
+     `http://localhost:5173/auth/web/callback`
+4. `WEB_ORIGIN` is only needed for external clients calling `/api/social/*`
+   with a Spotify bearer token; the same-origin web app uses the session cookie.
 
 Scopes: `user-top-read`, `user-read-recently-played`, `user-read-private`.
-`PUBLIC_BASE_URL` must be HTTPS in production.
+`PUBLIC_BASE_URL` must be HTTPS in production and `TOKEN_KEY` is required when
+it is set.
 
 ## Run
 
 ```bash
 npm install
 cp .env.example .env
-npm run dev
+npm run serve   # HTTP server only: web app, login, social API
+npm run dev     # Discord bot + HTTP server
 ```
 
-Or `npm run build && npm start`. Docker: `docker compose up --build`; compose
-binds the callback server on `127.0.0.1:8791`, so put a reverse proxy in front.
+Production: `npm run build`, then `npm start` (bot + server) or
+`npm run start:server` (server only). The built web app is served from
+`WEB_DIST` when present (`../dist` by default when run from `bot/`).
+
+Docker: `docker compose up --build` builds the web app and the bot server from
+the repo root; compose binds port 8791 on `127.0.0.1`, so put a reverse proxy
+with TLS in front. For the web server without the Discord bot, override the
+command with `node dist/server.js`.
 
 ## Environment
 
 | Variable | |
 | --- | --- |
-| `DISCORD_TOKEN` | Bot token |
+| `DISCORD_TOKEN` | Bot token (not needed for `npm run serve`) |
 | `DISCORD_GUILD_ID` | Optional, register commands in one guild |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | Spotify app |
 | `PUBLIC_BASE_URL` | Public HTTPS origin |
-| `WEB_ORIGIN` | Comma-separated origins allowed to call the social API |
-| `PORT` | Callback and health port, default `8791` |
+| `WEB_ORIGIN` | Optional origins allowed to call `/api/social/*` with a bearer token |
+| `PORT` | HTTP port, default `8791` |
 | `DB_PATH` | SQLite path, default `./data/bot.db` |
-| `TOKEN_KEY` | Encrypts stored Spotify tokens (AES-256-GCM) |
+| `WEB_DIST` | Built web app directory, default `../dist` |
+| `TOKEN_KEY` | Encrypts stored Spotify tokens and web sessions (AES-256-GCM) |
 | `HISTORY_LIMIT` | Plays kept per user, default `5000` |
 
-Node 24 or newer. Without `TOKEN_KEY`, tokens are stored with a `plain:`
-prefix; fine locally, not for a public bot.
+Node 24 or newer. Locally without `TOKEN_KEY`, tokens are stored with a `plain:`
+prefix; a public server refuses to start without the key, and plain rows are
+resealed at startup once a key is set.
 
-## Web API
+## Web login (BFF)
+
+| Endpoint | |
+| --- | --- |
+| `GET /auth/web/login` | Start Spotify login; state + PKCE verifier stored server-side |
+| `GET /auth/web/callback` | Exchange the code, create the session, set the cookie |
+| `GET /api/web/session` | `{ authenticated, configured, redirectUri, spotifyName }` |
+| `POST /api/web/logout` | Delete the session and clear the cookie |
+| `GET /api/web/spotify/*` | Proxy allowlisted Spotify GET endpoints (`/me`, `/artists`, `/audio-features`) |
+
+The browser never receives Spotify tokens. Tokens are sealed in `web_sessions`
+and referenced by a random session id in an `HttpOnly; SameSite=Lax` cookie
+(`Secure` on HTTPS). Token refresh is single-flight and compare-and-swap;
+Spotify 401s trigger one forced refresh, fatal grant errors delete the session.
+
+## Social API
 
 | Endpoint | |
 | --- | --- |
@@ -88,16 +121,18 @@ prefix; fine locally, not for a public bot.
 | `POST /api/social/shout/:id` | Shout, `{ "message": "…" }` |
 | `POST /api/social/love` | Love a recent track, `{ "trackId": "…" }` |
 
-Bearer token is the web user's Spotify access token. The bot verifies it
-against Spotify's `/me`, maps it to the linked Discord account, and caches the
-hash for five minutes. CORS is limited to `WEB_ORIGIN`; 60 requests/minute per
-Spotify account.
+Same-origin web calls authenticate with the session cookie. External clients
+can send a Spotify access token as a bearer token; it is verified against
+Spotify's `/me` and cached by hash for 60 seconds. CORS is limited to
+`WEB_ORIGIN`; 60 requests/minute per Spotify account.
 
 ## Data
 
-Tokens, plays, follows, loved tracks and shouts are stored per Discord id.
-`/unlink confirm:true` deletes all of it. Recent plays come from Spotify's
-`recently-played` endpoint, so history grows as the bot is used.
+Discord tokens, plays, follows, loved tracks and shouts are stored per Discord
+id. Web sessions store the sealed Spotify tokens keyed by a hash of the cookie
+value. `/unlink confirm:true` deletes the Discord account's data; logout deletes
+the web session. Recent plays come from Spotify's `recently-played` endpoint, so
+history grows as the server is used.
 
 ## Limits
 

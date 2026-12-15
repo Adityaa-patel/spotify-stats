@@ -2,32 +2,56 @@
 
 Spotify listening stats in two parts:
 
-- `src/` — a static React app with a sample library, charts, scrobble history and a printable sleeve.
-- `bot/` — a Discord bot that shares the same Spotify account, with follows, comparisons and shouts.
+- `src/` — a React app with a sample library, charts, local history and a printable sleeve.
+- `bot/` — a Node server with the Spotify login for the web app, encrypted token storage, the social API and the Discord bot.
 
-The web app uses Spotify PKCE. The bot is the only service; it stores its data in SQLite.
+The server is the only backend. Spotify tokens stay there; the browser gets an
+HttpOnly session cookie. Data lives in SQLite.
 
 ## Web app
 
+The sample library works from Vite alone:
+
 ```bash
 npm install
-cp .env.example .env
 npm run dev
 ```
 
-Runs at http://127.0.0.1:5173. The sample library needs no setup.
+Runs at http://127.0.0.1:5173. For live data, start the server in a second terminal:
 
-For live data, create a Spotify app at <https://developer.spotify.com/dashboard>
-and add these redirect URIs:
+```bash
+cd bot
+npm install
+cp .env.example .env
+npm run serve
+```
 
-- `http://127.0.0.1:5173/callback`
-- `http://localhost:5173/callback`
+Fill in `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` and `TOKEN_KEY` in
+`bot/.env` (see [`bot/README.md`](bot/README.md)). Vite proxies `/api`, `/auth`
+and `/health` to the server on `127.0.0.1:8791`, so dev and the built app use
+the same origin and cookie flow.
 
-Set `VITE_SPOTIFY_CLIENT_ID` in `.env`. Scopes: `user-top-read`,
-`user-read-recently-played`, `user-read-private`. Never put a client secret in a
-`VITE_` variable.
+Spotify app redirect URIs:
 
-`npm run build` writes `dist/`. `npm run preview` serves it.
+- `http://127.0.0.1:5173/auth/web/callback`
+- `http://localhost:5173/auth/web/callback`
+- `${PUBLIC_BASE_URL}/auth/web/callback` when serving the built app
+- `${PUBLIC_BASE_URL}/auth/callback` for Discord `/link`
+
+Scopes: `user-top-read`, `user-read-recently-played`, `user-read-private`.
+Never put the client secret in a web/public variable.
+
+`npm run build` writes `dist/`. The server serves that folder at `/`
+(`WEB_DIST`, default `../dist` when run from `bot/`), so the built app and API
+share an origin:
+
+```bash
+npm run build
+cd bot
+npm run build && npm run start:server
+```
+
+`Dockerfile` in `bot/` builds both the web app and the bot server.
 
 ## Discord bot
 
@@ -38,16 +62,17 @@ cp .env.example .env
 npm run dev
 ```
 
-Node 24. Needs a Discord token, Spotify credentials, `PUBLIC_BASE_URL` and
-`WEB_ORIGIN`. Commands, environment and privacy are in
+Node 24. `npm run dev` runs the Discord bot and the HTTP server; `npm run serve`
+runs only the HTTP server. Commands, environment and privacy are in
 [`bot/README.md`](bot/README.md).
 
 ## Shared account
 
-Run `/link` in Discord with the Spotify account you use in the web app. Set
-`VITE_BOT_API_URL=http://127.0.0.1:8791` in the web `.env`, and include the web
-origin in the bot's `WEB_ORIGIN`. When deploying, add the bot origin to
-`connect-src` in `vercel.json`.
+The web app signs in through the server; the Discord bot links the same Spotify
+account with `/link`. Both are served by the bot's HTTP server, so the Social
+view works with the session cookie and needs no extra URL configuration.
+External clients can still call `/api/social/*` with a Spotify bearer token
+when their origin is listed in `WEB_ORIGIN`.
 
 ## Views
 
@@ -65,7 +90,7 @@ The view and range are in the hash, for example `#habits/long_term`.
 - Audio features are retired for new Spotify apps; the sonic profile is estimated and labeled.
 - Spotify only returns the last 50 recent plays. Bot history grows with use.
 - Previews are often null; live tracks without one are disabled.
-- Web tokens and local history are in `localStorage`.
+- Refresh tokens are stored encrypted on the server (set `TOKEN_KEY`); the browser holds only an HttpOnly session cookie. Local play history stays in `localStorage`.
 
 ## Website
 

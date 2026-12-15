@@ -37,8 +37,8 @@
       <h1 id="intro-title">A listening report for Spotify.</h1>
       <p class="lede">
         spotify-stats has two parts. A web app turns your top tracks and recent plays into
-        charts, a scrobble log and a printable sleeve. A Discord bot brings the same stats
-        to a server, with profiles, follows and comparisons.
+        charts, a scrobble log and a printable sleeve. A Node server handles Spotify login,
+        keeps the tokens, and runs a Discord bot with profiles, follows and comparisons.
       </p>
       <p class="actions">
         <a class="button" href="#run">Run it locally</a>
@@ -49,9 +49,9 @@
     <section class="section" id="web" aria-labelledby="web-title">
       <h2 id="web-title">The web app</h2>
       <p>
-        A static React app. Try the generated sample library before connecting anything.
-        Live mode uses Spotify's PKCE login from the browser, so the web app itself has no
-        backend and no client secret.
+        A React app. Try the generated sample library before connecting anything. Live mode
+        signs in through the server in <code>bot/</code>: Spotify tokens stay encrypted
+        server-side behind an HttpOnly session cookie, and the browser never sees them.
       </p>
       <dl class="features">
         <div>
@@ -123,9 +123,9 @@
       <h2 id="shared-title">One account, both places</h2>
       <p>
         The bot and the web app share the Spotify account, not a second login. Link Spotify
-        with <code>/link</code> in Discord, then open the Social tab in the web app. The
-        browser sends its Spotify token to the bot; the bot checks it against Spotify and
-        maps it to the linked Discord profile.
+        with <code>/link</code> in Discord, then sign in to the web app with the same
+        account. The server matches the session to the linked Discord profile, so the
+        Social tab works from the session cookie.
       </p>
       <p>
         Social data lives in the bot's SQLite file: follows, loved tracks and shouts.
@@ -136,8 +136,8 @@
     <section class="section" id="run" aria-labelledby="run-title">
       <h2 id="run-title">Run it</h2>
       <p>
-        Both parts need Node. The bot needs Node 24 because it uses the built-in SQLite
-        module; the web app works on Node 20 or newer.
+        Both parts need Node. The server needs Node 24 because it uses the built-in SQLite
+        module; the web app builds on Node 20 or newer.
       </p>
 
       <h3>Web app</h3>
@@ -147,31 +147,34 @@
           <button type="button" class="copy" data-copy="code-web" aria-label="Copy web app commands">Copy</button>
         </div>
         <pre id="code-web" tabindex="0"><code>npm install
-cp .env.example .env
 npm run dev</code></pre>
       </div>
       <p class="aside">
-        Create a Spotify app and add <code>http://127.0.0.1:5173/callback</code> as a
-        redirect URI. Put the client ID in <code>VITE_SPOTIFY_CLIENT_ID</code>. The sample
-        library needs none of this.
+        The sample library works from Vite alone. For live data, run the server below; dev
+        requests to <code>/api</code> and <code>/auth</code> are proxied to it. Add
+        <code>http://127.0.0.1:5173/auth/web/callback</code> as a redirect URI in the
+        Spotify app.
       </p>
 
-      <h3>Discord bot</h3>
+      <h3>Server and bot</h3>
       <div class="code-block">
         <div class="code-head">
           <span>terminal</span>
-          <button type="button" class="copy" data-copy="code-bot" aria-label="Copy Discord bot commands">Copy</button>
+          <button type="button" class="copy" data-copy="code-bot" aria-label="Copy server commands">Copy</button>
         </div>
         <pre id="code-bot" tabindex="0"><code>cd bot
 npm install
 cp .env.example .env
-npm run dev</code></pre>
+npm run serve</code></pre>
       </div>
       <p class="aside">
-        The bot needs <code>DISCORD_TOKEN</code>, a Spotify client ID and secret, a public
-        <code>PUBLIC_BASE_URL</code>, and <code>WEB_ORIGIN</code> set to the web app's
-        origin. For the Social tab, set <code>VITE_BOT_API_URL</code> in the web app's
-        <code>.env</code> to the bot's URL. The bot ships with a Dockerfile.
+        <code>npm run serve</code> runs the web login, session, Spotify proxy, social API and
+        built web app; <code>npm run dev</code> also starts the Discord bot. Set
+        <code>SPOTIFY_CLIENT_ID</code>, <code>SPOTIFY_CLIENT_SECRET</code>,
+        <code>PUBLIC_BASE_URL</code> and <code>TOKEN_KEY</code> in <code>bot/.env</code>.
+        Add <code>${PUBLIC_BASE_URL}/auth/web/callback</code> and
+        <code>${PUBLIC_BASE_URL}/auth/callback</code> to the Spotify app. The Dockerfile
+        builds both the web app and the server.
       </p>
     </section>
 
@@ -182,7 +185,8 @@ npm run dev</code></pre>
         <li>Spotify Development Mode allows 25 users. Add people in the dashboard or the API returns an error the bot explains.</li>
         <li>Top artists and tracks are capped at 50 per range by Spotify.</li>
         <li>Audio features are estimated when Spotify refuses them; the interface labels that.</li>
-        <li>There is no hosted service. Run your own bot and web build, or use the sample library.</li>
+        <li>Spotify tokens are stored encrypted on the server; the browser holds only an HttpOnly session cookie.</li>
+        <li>There is no hosted service. Run your own server and web build, or use the sample library.</li>
       </ul>
     </section>
     <footer class="site-footer">

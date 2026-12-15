@@ -5,15 +5,11 @@ import { paletteFor } from "./lib/palette";
 import { vars } from "./lib/css";
 import {
   beginLogin,
+  clearLegacyAuthStorage,
   describeSpotifyError,
-  getClientId,
-  handleCallback,
-  hasTokens,
-  isConfigured,
+  fetchSessionInfo,
   loadLiveDataset,
   logout,
-  redirectUri,
-  setClientId,
   SpotifyError,
 } from "./lib/spotify";
 import { HabitsView } from "./components/Habits";
@@ -92,13 +88,14 @@ export default function App() {
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [range, setRange] = useState<Range>(initial.range);
   const [view, setView] = useState<View>(initial.view);
-  const [loading, setLoading] = useState(() => {
-    const callback = window.location.pathname.endsWith("/callback");
-    return callback || hasTokens();
-  });
+  // The session lives in an HttpOnly cookie, so whether we are signed in is
+  // only known after asking the server.
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [configured, setConfigured] = useState(() => isConfigured());
-  const [clientIdValue, setClientIdValue] = useState(() => getClientId());
+  const [configured, setConfigured] = useState(false);
+  const [redirectUri, setRedirectUri] = useState(
+    () => `${window.location.origin}/auth/web/callback`
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [splashLabel, setSplashLabel] = useState("Tuning in…");
@@ -117,32 +114,38 @@ export default function App() {
     started.current = true;
 
     const boot = async () => {
-      const isCallback = window.location.pathname.endsWith("/callback");
+      // Drop tokens older versions stored in localStorage.
+      clearLegacyAuthStorage();
       try {
-        if (isCallback) {
-          setSplashLabel("Finishing sign-in…");
-          const handled = await handleCallback();
-          // Bare /callback with no code: normalise the URL so a reload
-          // does not re-enter the callback path.
-          if (!handled) window.history.replaceState({}, "", "/");
-          setSplashLabel("Loading your library…");
-          const live = await loadLiveDataset();
-          setDataset(live);
-          applyReturn();
-          setLoading(false);
-          return;
+        const params = new URLSearchParams(window.location.search);
+        const authError = params.get("auth_error");
+        if (authError) {
+          window.history.replaceState({}, "", window.location.pathname + window.location.hash);
         }
-        if (hasTokens()) {
+
+        const info = await fetchSessionInfo();
+        setConfigured(info.configured);
+        setRedirectUri(info.redirectUri);
+
+        if (authError && !info.authenticated) {
+          setError(
+            authError === "access_denied"
+              ? "Spotify access was cancelled."
+              : authError === "not_configured"
+                ? "Live mode is not configured on the server yet. Open the setup notes below."
+                : "Spotify login failed. Start it again from here."
+          );
+        }
+
+        if (info.authenticated) {
           setSplashLabel("Loading your library…");
           const live = await loadLiveDataset();
           setDataset(live);
           applyReturn();
         }
       } catch (caught) {
-        // No unconditional logout here: getAccessToken already clears tokens
-        // only on a fatal grant error, compare-and-swap against other tabs.
+        // The server clears the session cookie only on a fatal grant error.
         setError(describeSpotifyError(caught));
-        if (isCallback) window.history.replaceState({}, "", "/");
       } finally {
         setLoading(false);
       }
@@ -174,12 +177,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
   }, [view, dataset]);
 
-  async function connect() {
+  function connect() {
     setError(null);
     rememberReturn(view, range);
     setConnecting(true);
     try {
-      await beginLogin();
+      beginLogin();
     } catch (caught) {
       setConnecting(false);
       setError(describeSpotifyError(caught));
@@ -192,21 +195,15 @@ export default function App() {
     setView("overview");
   }
 
-  function exit() {
+  async function exit() {
     if (dataset?.mode === "live") {
       if (!window.confirm("Disconnect from Spotify? Local history stays in this browser.")) return;
-      logout();
+      await logout();
     }
     setDataset(null);
     setView("overview");
     setError(null);
     window.history.replaceState({}, "", window.location.pathname);
-  }
-
-  function saveClientId(next: string) {
-    setClientId(next);
-    setClientIdValue(next);
-    setConfigured(isConfigured());
   }
 
   function clearHistory() {
@@ -223,8 +220,13 @@ export default function App() {
       const live = await loadLiveDataset();
       setDataset(live);
     } catch (caught) {
-      setError(describeSpotifyError(caught));
-      if (!hasTokens()) setDataset(null);
+      if (caught instanceof SpotifyError && caught.status === 401) {
+        // Session is gone server-side; return to the landing page.
+        setDataset(null);
+        setError(describeSpotifyError(caught));
+      } else {
+        setError(describeSpotifyError(caught));
+      }
     } finally {
       setRefreshing(false);
     }
@@ -243,13 +245,11 @@ export default function App() {
       <div className="grain min-h-dvh">
         <Landing
           configured={configured}
-          clientId={clientIdValue}
-          redirect={redirectUri()}
+          redirect={redirectUri}
           error={error}
           connecting={connecting}
           onDemo={startDemo}
-          onConnect={() => void connect()}
-          onSaveClientId={saveClientId}
+          onConnect={connect}
           onDismissError={() => setError(null)}
         />
       </div>
@@ -272,7 +272,7 @@ export default function App() {
         onView={setView}
         range={range}
         onRange={setRange}
-        onExit={exit}
+        onExit={() => void exit()}
         audioAvailable={dataset.audioAvailable}
       />
 

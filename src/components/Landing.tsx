@@ -1,34 +1,28 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { vars } from "../lib/css";
 
 interface LandingProps {
   configured: boolean;
-  clientId: string;
   redirect: string;
   error: string | null;
   connecting: boolean;
   onDemo: () => void;
   onConnect: () => void;
-  onSaveClientId: (value: string) => void;
   onDismissError: () => void;
 }
 
 export function Landing({
   configured,
-  clientId,
   redirect,
   error,
   connecting,
   onDemo,
   onConnect,
-  onSaveClientId,
   onDismissError,
 }: LandingProps) {
   const [setupOpen, setSetupOpen] = useState(false);
-  const [value, setValue] = useState(clientId);
   const [copied, setCopied] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
   const reduceMotion = useReducedMotion();
 
   async function copyRedirect() {
@@ -39,18 +33,6 @@ export function Landing({
     } catch {
       setCopied(false);
     }
-  }
-
-  function saveClient(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = value.trim();
-    if (trimmed && !/^[0-9a-f]{32}$/i.test(trimmed)) {
-      setFormError("Spotify client IDs are 32 hex characters. Check the value in the dashboard.");
-      return;
-    }
-    setFormError(null);
-    onSaveClientId(trimmed);
-    if (trimmed) setSetupOpen(false);
   }
 
   return (
@@ -140,9 +122,9 @@ export function Landing({
           </div>
 
           <p className="mt-4 max-w-md text-[11px] leading-relaxed text-dim">
-            The sample library is generated locally and needs no account. Live mode uses OAuth
-            PKCE; tokens stay in this browser, except the access token is sent to the
-            configured bot API for the Social view.
+            The sample library is generated locally and needs no account. Live mode signs in
+            through the server in <code className="font-mono">bot/</code>; Spotify tokens stay
+            in an HttpOnly server session, not in this browser.
           </p>
 
           <section className="mt-8">
@@ -190,51 +172,18 @@ export function Landing({
                     </span>
                   </li>
                   <li>
-                    Put the client ID in <code className="font-mono text-[11px]">.env</code> as{" "}
-                    <code className="font-mono text-[11px]">VITE_SPOTIFY_CLIENT_ID</code>, or paste
-                    it below for this browser only.
+                    In <code className="font-mono text-[11px]">bot/.env</code>, set{" "}
+                    <code className="font-mono text-[11px]">SPOTIFY_CLIENT_ID</code>,{" "}
+                    <code className="font-mono text-[11px]">SPOTIFY_CLIENT_SECRET</code>,{" "}
+                    <code className="font-mono text-[11px]">PUBLIC_BASE_URL</code> and{" "}
+                    <code className="font-mono text-[11px]">TOKEN_KEY</code>, then run{" "}
+                    <code className="font-mono text-[11px]">npm run serve</code> in{" "}
+                    <code className="font-mono text-[11px]">bot/</code>.
                   </li>
                 </ol>
-
-                <form onSubmit={saveClient} className="flex flex-col gap-2 sm:flex-row">
-                  <div className="flex-1">
-                    <label
-                      htmlFor="client-id"
-                      className="mb-1 block font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim"
-                    >
-                      Spotify client ID
-                    </label>
-                    <input
-                      id="client-id"
-                      name="clientId"
-                      value={value}
-                      onChange={(event) => {
-                        setValue(event.target.value);
-                        if (formError) setFormError(null);
-                      }}
-                      placeholder="e.g. 4f9a1c…"
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-invalid={formError ? true : undefined}
-                      aria-describedby={formError ? "client-id-error" : undefined}
-                      className="w-full rounded-md border border-line bg-ink/70 px-3 py-2 font-mono text-[12px] text-paper placeholder:text-dim focus:border-[var(--accent)]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="self-end rounded-md border border-line px-4 py-2 text-[12px] text-paper transition-colors hover:border-paper/30"
-                  >
-                    Save
-                  </button>
-                </form>
-                {formError && (
-                  <p id="client-id-error" role="alert" className="mt-2 text-[11px] leading-relaxed text-red-200">
-                    {formError}
-                  </p>
-                )}
                 <p className="mt-2 text-[10.5px] text-dim">
-                  No client secret is used. Redirect URI must match exactly, including the{" "}
-                  <code className="font-mono">/callback</code> path.
+                  The client secret and tokens stay on the server. Redirect URI must match
+                  exactly, including the <code className="font-mono">/auth/web/callback</code> path.
                 </p>
               </div>
             )}
@@ -307,8 +256,8 @@ export function Landing({
 
       <footer className="relative mx-auto max-w-6xl px-5 pb-8">
         <p className="border-t border-line pt-4 text-[10.5px] leading-relaxed text-dim">
-          Demo data is generated locally. Live data is fetched directly from Spotify and kept in
-          this browser. Not affiliated with Spotify.
+          Demo data is generated locally. Live data is fetched through the local server and kept
+          in an HttpOnly session there. Not affiliated with Spotify.
         </p>
       </footer>
       </main>
