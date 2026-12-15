@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#f3f0e8" />
+  <meta name="theme-color" content="#fbfaf7" />
   <meta name="description" content="spotify-stats is a self-hosted listening report for Spotify: a web app with charts, history and a printable sleeve, plus a Discord bot with social features." />
   <title>spotify-stats</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171614'/%3E%3Cg fill='%23f3f0e8'%3E%3Crect x='7' y='13' width='3' height='8'/%3E%3Crect x='14' y='8' width='3' height='16'/%3E%3Crect x='21' y='11' width='3' height='11'/%3E%3C/g%3E%3C/svg%3E" />
@@ -13,21 +13,26 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
 
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="wordmark" href="#top">spotify-stats</a>
-      <nav aria-label="Page">
+  <div class="wrap layout">
+    <aside class="sidebar">
+      <a class="name" href="#top" id="top">spotify-stats</a>
+      <p class="tagline">
+        A self-hosted listening report for Spotify. A web app, a Discord bot, and one
+        shared account.
+      </p>
+      <nav aria-label="Sections">
         <a href="#web">Web app</a>
         <a href="#bot">Bot</a>
         <a href="#shared">Shared</a>
         <a href="#run">Run it</a>
+        <a href="#limits">Limits</a>
+        <a href="https://adityaa-patel.github.io/">Portfolio</a>
         <a href="https://github.com/Adityaa-patel/spotify-stats">GitHub</a>
       </nav>
-    </div>
-  </header>
+    </aside>
 
-  <main id="main" class="wrap">
-    <section class="intro" id="top" aria-labelledby="intro-title">
+    <main id="main">
+    <section class="intro" id="intro" aria-labelledby="intro-title">
       <p class="kicker">A self-hosted project</p>
       <h1 id="intro-title">A listening report for Spotify.</h1>
       <p class="lede">
@@ -180,10 +185,7 @@ npm run dev</code></pre>
         <li>There is no hosted service. Run your own bot and web build, or use the sample library.</li>
       </ul>
     </section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="wrap footer-inner">
+    <footer class="site-footer">
       <p>MIT licensed. Not affiliated with Spotify.</p>
       <p>
         <a href="https://github.com/Adityaa-patel/spotify-stats">GitHub</a>
@@ -192,8 +194,9 @@ npm run dev</code></pre>
         <span aria-hidden="true"> · </span>
         <a href="https://github.com/Adityaa-patel/spotify-stats#readme">Docs</a>
       </p>
-    </div>
-  </footer>
+    </footer>
+  </main>
+  </div>
 
   <div class="copy-status" id="copy-status" role="status" aria-live="polite"></div>
   <script src="site.js"></script>
