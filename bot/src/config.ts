@@ -41,6 +41,12 @@ export const config = {
   historyLimit: Math.max(500, integer("HISTORY_LIMIT", 5000)),
 };
 
+if (publicBaseUrl && !config.tokenKey) {
+  throw new Error(
+    "TOKEN_KEY is required when PUBLIC_BASE_URL is set: a public deployment must not store Spotify tokens in plain text."
+  );
+}
+
 export const spotifyRedirectUri = publicBaseUrl ? `${publicBaseUrl}/auth/callback` : "";
 
 export function spotifyConfigured(): boolean {

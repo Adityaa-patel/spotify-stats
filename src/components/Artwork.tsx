@@ -10,6 +10,16 @@ interface ArtworkProps {
   className?: string;
 }
 
+function isSafeImageUrl(src: string | null): boolean {
+  if (!src) return false;
+  if (src.startsWith("data:image/")) return true;
+  try {
+    return new URL(src).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function Artwork({ src, alt, size, rounded = "md", className = "" }: ArtworkProps) {
   const [failed, setFailed] = useState(false);
 
@@ -17,7 +27,7 @@ export function Artwork({ src, alt, size, rounded = "md", className = "" }: Artw
     setFailed(false);
   }, [src]);
 
-  const resolved = !src || failed ? artFor(alt) : src;
+  const resolved = !isSafeImageUrl(src) || failed ? artFor(alt) : (src as string);
 
   return (
     <img

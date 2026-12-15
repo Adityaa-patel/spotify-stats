@@ -93,25 +93,71 @@ export function getUserBySpotifyId(spotifyId: string): UserRow | null {
   return row ? userFromRow(row) : null;
 }
 
+const UPSERT_USER_SQL = `INSERT INTO users (discord_id, spotify_id, display_name, secret, linked_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(discord_id) DO UPDATE SET
+       spotify_id = excluded.spotify_id,
+       display_name = excluded.display_name,
+       secret = excluded.secret,
+       linked_at = excluded.linked_at`;
+
 export function upsertUser(
   discordId: string,
   spotifyId: string,
   displayName: string,
   secret: string
 ): void {
-  db.prepare(
-    `INSERT INTO users (discord_id, spotify_id, display_name, secret, linked_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(discord_id) DO UPDATE SET
-       spotify_id = excluded.spotify_id,
-       display_name = excluded.display_name,
-       secret = excluded.secret,
-       linked_at = excluded.linked_at`
-  ).run(discordId, spotifyId, displayName, secret, Date.now());
+  db.prepare(UPSERT_USER_SQL).run(discordId, spotifyId, displayName, secret, Date.now());
 }
 
-export function updateUserSecret(discordId: string, secret: string): void {
-  db.prepare("UPDATE users SET secret = ? WHERE discord_id = ?").run(secret, discordId);
+/** Link (or re-link) an account atomically: when the Spotify account changed,
+ *  the old account's plays/loved tracks are cleared inside the same
+ *  transaction as the upsert, so a failure cannot wipe history and then
+ *  leave the old secret behind. Callers must check spotify-id clashes first. */
+export function linkUser(
+  discordId: string,
+  spotifyId: string,
+  displayName: string,
+  secret: string,
+  clearAccountDataFirst: boolean
+): void {
+  db.exec("BEGIN");
+  try {
+    if (clearAccountDataFirst) {
+      db.prepare("DELETE FROM plays WHERE discord_id = ?").run(discordId);
+      db.prepare("DELETE FROM loved WHERE discord_id = ?").run(discordId);
+    }
+    db.prepare(UPSERT_USER_SQL).run(discordId, spotifyId, displayName, secret, Date.now());
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Compare-and-swap secret update: only writes when the stored secret is
+ *  still the one the caller read. Returns false when it changed underneath
+ *  (unlink/relink during a refresh), so stale tokens cannot overwrite a
+ *  newer link. */
+export function updateUserSecret(
+  discordId: string,
+  expectedSecret: string,
+  nextSecret: string
+): boolean {
+  const result = db
+    .prepare("UPDATE users SET secret = ? WHERE discord_id = ? AND secret = ?")
+    .run(nextSecret, discordId, expectedSecret);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export function listSecrets(): Array<{ discordId: string; secret: string }> {
+  const rows = db
+    .prepare("SELECT discord_id, secret FROM users")
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    discordId: String(row.discord_id),
+    secret: String(row.secret),
+  }));
 }
 
 export function deleteUser(discordId: string): void {
@@ -121,6 +167,7 @@ export function deleteUser(discordId: string): void {
     db.prepare("DELETE FROM follows WHERE follower_id = ? OR target_id = ?").run(discordId, discordId);
     db.prepare("DELETE FROM loved WHERE discord_id = ?").run(discordId);
     db.prepare("DELETE FROM shouts WHERE target_id = ? OR author_id = ?").run(discordId, discordId);
+    db.prepare("DELETE FROM states WHERE discord_id = ?").run(discordId);
     db.prepare("DELETE FROM users WHERE discord_id = ?").run(discordId);
     db.exec("COMMIT");
   } catch (error) {
@@ -143,6 +190,9 @@ export function clearAccountData(discordId: string): void {
 
 export function createState(state: string, discordId: string, ttlMs: number): void {
   db.prepare("DELETE FROM states WHERE expires_at < ?").run(Date.now());
+  // One live link attempt per user: superseded states die immediately, so an
+  // old /link button cannot resurrect a link after /unlink.
+  db.prepare("DELETE FROM states WHERE discord_id = ?").run(discordId);
   db.prepare("INSERT INTO states (state, discord_id, expires_at) VALUES (?, ?, ?)").run(
     state,
     discordId,
@@ -170,10 +220,11 @@ export function insertPlays(discordId: string, rows: PlayRow[]): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
+  let inserted = 0;
   db.exec("BEGIN");
   try {
     for (const row of rows) {
-      statement.run(
+      const result = statement.run(
         discordId,
         row.trackId,
         row.playedAt,
@@ -184,6 +235,7 @@ export function insertPlays(discordId: string, rows: PlayRow[]): void {
         row.durationMs,
         row.releaseYear
       );
+      if (Number(result.changes ?? 0) > 0) inserted += 1;
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -191,13 +243,17 @@ export function insertPlays(discordId: string, rows: PlayRow[]): void {
     throw error;
   }
 
-  db.prepare(
-    `DELETE FROM plays
-     WHERE discord_id = ?
-       AND rowid NOT IN (
-         SELECT rowid FROM plays WHERE discord_id = ? ORDER BY played_at DESC LIMIT ?
-       )`
-  ).run(discordId, discordId, config.historyLimit);
+  // Prune only when something was actually added; most inserts are
+  // duplicates of the last 50 plays Spotify already returned.
+  if (inserted > 0) {
+    db.prepare(
+      `DELETE FROM plays
+       WHERE discord_id = ?
+         AND rowid NOT IN (
+           SELECT rowid FROM plays WHERE discord_id = ? ORDER BY played_at DESC LIMIT ?
+         )`
+    ).run(discordId, discordId, config.historyLimit);
+  }
 }
 
 export function getPlays(discordId: string, limit = config.historyLimit): PlayRow[] {
@@ -338,9 +394,23 @@ export function isLoved(discordId: string, trackId: string): boolean {
 }
 
 export function addShout(targetId: string, authorId: string, message: string): void {
+  const trimmed = message.trim();
+  if (!trimmed || trimmed.length > 140) {
+    throw new Error("Shout must be between 1 and 140 characters.");
+  }
+  // Idempotency guard: a double-submit (web Enter key, Discord retry after a
+  // slow reply) must not post the same shout twice.
+  const duplicate = db
+    .prepare(
+      `SELECT 1 FROM shouts
+       WHERE target_id = ? AND author_id = ? AND message = ? AND created_at > ?`
+    )
+    .get(targetId, authorId, trimmed, Date.now() - 10_000);
+  if (duplicate) return;
+
   db.prepare(
     "INSERT INTO shouts (target_id, author_id, message, created_at) VALUES (?, ?, ?, ?)"
-  ).run(targetId, authorId, message, Date.now());
+  ).run(targetId, authorId, trimmed, Date.now());
   db.prepare(
     `DELETE FROM shouts
      WHERE target_id = ?

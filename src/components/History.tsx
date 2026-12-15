@@ -95,12 +95,12 @@ export function History({ dataset, range, onClearHistory }: HistoryProps) {
         <Metric
           label="Current streak"
           value={`${summary.currentStreak}d`}
-          detail="consecutive listening days"
+          detail="all-time · consecutive listening days"
         />
         <Metric
           label="Longest streak"
           value={`${summary.longestStreak}d`}
-          detail={`${formatNumber(summary.uniqueArtists)} artists`}
+          detail={`all-time · ${formatNumber(summary.uniqueArtists)} artists`}
         />
       </div>
 

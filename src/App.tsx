@@ -121,7 +121,10 @@ export default function App() {
       try {
         if (isCallback) {
           setSplashLabel("Finishing sign-in…");
-          await handleCallback();
+          const handled = await handleCallback();
+          // Bare /callback with no code: normalise the URL so a reload
+          // does not re-enter the callback path.
+          if (!handled) window.history.replaceState({}, "", "/");
           setSplashLabel("Loading your library…");
           const live = await loadLiveDataset();
           setDataset(live);
@@ -136,8 +139,9 @@ export default function App() {
           applyReturn();
         }
       } catch (caught) {
+        // No unconditional logout here: getAccessToken already clears tokens
+        // only on a fatal grant error, compare-and-swap against other tabs.
         setError(describeSpotifyError(caught));
-        if (caught instanceof SpotifyError && caught.status === 401) logout();
         if (isCallback) window.history.replaceState({}, "", "/");
       } finally {
         setLoading(false);

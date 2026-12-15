@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { handleSocialApi } from "./api";
 import { config, spotifyConfigured } from "./config";
-import { completeLink, SpotifyApiError } from "./spotify";
+import { completeLink, discardState, SpotifyApiError } from "./spotify";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({
@@ -82,6 +82,8 @@ export function startServer(): Server {
     const state = url.searchParams.get("state");
 
     if (error) {
+      // Burn the state on error paths too, so it cannot be replayed later.
+      if (state) discardState(state);
       const message = error === "access_denied" ? "Spotify access was cancelled." : `Spotify returned ${escapeHtml(error)}.`;
       const result = page("Login cancelled", `<p>${message}</p><p>You can close this tab and try again from Discord.</p>`, 400);
       send(result.status, "text/html; charset=utf-8", result.html);

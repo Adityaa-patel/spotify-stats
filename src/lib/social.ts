@@ -1,7 +1,26 @@
 import type { Range } from "../types";
 import { getAccessToken } from "./spotify";
 
-const base = (import.meta.env.VITE_BOT_API_URL ?? "").replace(/\/+$/, "");
+const rawBase = (import.meta.env.VITE_BOT_API_URL ?? "").replace(/\/+$/, "");
+
+/** The access token is sent to this origin as a Bearer token, so plain HTTP
+ *  is only acceptable on loopback. Anything else disables the Social tab
+ *  instead of leaking the token in cleartext. */
+function isSecureBotBase(value: string): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" ||
+      url.hostname === "localhost" ||
+      url.hostname === "127.0.0.1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+const base = isSecureBotBase(rawBase) ? rawBase : "";
 
 export function botApiConfigured(): boolean {
   return Boolean(base);
@@ -126,7 +145,14 @@ export interface Comparison {
 async function socialFetch<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
   if (!base) throw new SocialApiError("The bot API URL is not configured.");
 
+  // Prefer a freshly read token over the caller's possibly stale copy;
+  // the passed token is only a fallback if storage is unavailable.
   let current = token;
+  try {
+    current = await getAccessToken();
+  } catch {
+    current = token;
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await fetch(`${base}${path}`, {
       ...init,

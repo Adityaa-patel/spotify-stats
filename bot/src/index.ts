@@ -3,6 +3,7 @@ import { commandData, handleCommand } from "./commands";
 import { config, spotifyConfigured } from "./config";
 import { closeDatabase } from "./db";
 import { startServer } from "./oauth";
+import { migratePlainSecrets } from "./spotify";
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 let httpServer: ReturnType<typeof startServer> | null = null;
@@ -79,6 +80,10 @@ process.on("uncaughtException", (error) => {
 });
 
 async function main(): Promise<void> {
+  const migrated = migratePlainSecrets();
+  if (migrated > 0) {
+    console.log(`[crypto] resealed ${migrated} stored Spotify token(s)`);
+  }
   httpServer = startServer();
   await client.login(config.discordToken);
 }

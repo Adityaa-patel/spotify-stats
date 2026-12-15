@@ -141,7 +141,8 @@ export function Landing({
 
           <p className="mt-4 max-w-md text-[11px] leading-relaxed text-dim">
             The sample library is generated locally and needs no account. Live mode uses OAuth
-            PKCE; tokens stay in this browser and are never sent anywhere except Spotify.
+            PKCE; tokens stay in this browser, except the access token is sent to the
+            configured bot API for the Social view.
           </p>
 
           <section className="mt-8">

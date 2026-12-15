@@ -9,7 +9,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test:db": "tsx tests/db-check.ts",
+    "test": "vitest run && tsx tests/db-check.ts"
   },
   "engines": {
     "node": ">=24"

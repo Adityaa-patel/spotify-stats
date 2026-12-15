@@ -264,8 +264,14 @@ export const commandData = [
 const cooldowns = new Map<string, number>();
 const COOLDOWN_MS = 7_000;
 
+const RANGE_VALUES = new Set<string>(["short_term", "medium_term", "long_term"]);
+const METRIC_VALUES = new Set<string>(["scrobbles", "hours", "loved"]);
+
 function rangeOf(interaction: ChatInputCommandInteraction): Range {
-  return (interaction.options.getString("range") as Range | null) ?? "medium_term";
+  const value = interaction.options.getString("range");
+  // Never cast unchecked: a stale command registration can deliver values
+  // the current builder would not allow.
+  return value && RANGE_VALUES.has(value) ? (value as Range) : "medium_term";
 }
 
 function isPublic(interaction: ChatInputCommandInteraction): boolean {
@@ -695,7 +701,7 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
       case "following":
       case "followers": {
         const ids = interaction.commandName === "following" ? listFollowing(discordId) : listFollowers(discordId);
-        const lines = ids.slice(0, 30).map((id) => `• ${displayName(id)}`);
+        const lines = ids.slice(0, 30).map((id) => `• ${escapeMarkdown(displayName(id))}`);
         await interaction.reply({
           content: lines.length
             ? `${interaction.commandName === "following" ? "Following" : "Followers"} (${ids.length})\n${lines.join("\n")}`
@@ -708,7 +714,9 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
 
       case "leaderboard": {
         await interaction.deferReply({ ephemeral: !isPublic(interaction) });
-        const metric = (interaction.options.getString("metric") as LeaderboardMetric | null) ?? "scrobbles";
+        const metricValue = interaction.options.getString("metric");
+        const metric: LeaderboardMetric =
+          metricValue && METRIC_VALUES.has(metricValue) ? (metricValue as LeaderboardMetric) : "scrobbles";
         const rows = leaderboard(metric, 10).map((row) => ({
           name: displayName(row.discordId),
           value: row.value,
@@ -735,22 +743,24 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
         }
 
         const selfTop = await getTop(discordId, "medium_term");
-        const matches: Array<{ name: string; score: number; shared: string }> = [];
-        for (const id of candidates) {
-          try {
+        const settled = await Promise.allSettled(
+          candidates.map(async (id) => {
             const otherTop = await getTop(id, "medium_term");
             const result = compareTaste(
               { artists: selfTop.artists, tracks: selfTop.tracks },
               { artists: otherTop.artists, tracks: otherTop.tracks }
             );
-            matches.push({
+            return {
               name: displayName(id),
               score: result.score,
               shared: result.sharedArtists.slice(0, 2).join(", "),
-            });
-          } catch {
-            /* skip users whose tokens fail */
-          }
+            };
+          })
+        );
+        const matches: Array<{ name: string; score: number; shared: string }> = [];
+        for (const outcome of settled) {
+          if (outcome.status === "fulfilled") matches.push(outcome.value);
+          /* rejected: skip users whose tokens fail */
         }
         matches.sort((a, b) => b.score - a.score);
 
@@ -785,6 +795,7 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
         const targetUser = ensureLinked(target, "that user");
         const message = interaction.options.getString("message", true).trim();
         if (!message) throw new Error("Write a message first.");
+        if (message.length > 140) throw new Error("Shouts are limited to 140 characters.");
         addShout(target, discordId, message);
         await interaction.reply({
           embeds: [shoutEmbed(displayName(discordId), targetUser.displayName, message)],

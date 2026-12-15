@@ -200,8 +200,9 @@ async function requestTokens(body: Record<string, string>): Promise<Tokens> {
   if (!response.ok) {
     let message = "Spotify rejected the login. Check the client ID and redirect URI.";
     try {
-      const data = (await response.json()) as { error_description?: string };
-      if (data.error_description) message = data.error_description;
+      const data = (await response.json()) as { error?: string; error_description?: string };
+      const parts = [data.error, data.error_description].filter(Boolean);
+      if (parts.length) message = parts.join(": ");
     } catch {
       /* keep the friendly default */
     }
@@ -216,11 +217,33 @@ async function requestTokens(body: Record<string, string>): Promise<Tokens> {
   };
 }
 
+function equalStrings(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  }
+  return diff === 0;
+}
+
 export async function handleCallback(): Promise<boolean> {
   const params = new URLSearchParams(window.location.search);
   const error = params.get("error");
   const code = params.get("code");
+
+  // The verifier is single-use: clear it on every path out, not just success,
+  // so a failed exchange cannot leave a reusable code+verifier pair behind.
+  const cleanup = (): void => {
+    try {
+      sessionStorage.removeItem(VERIFIER_KEY);
+      sessionStorage.removeItem(STATE_KEY);
+    } catch {
+      /* ignore */
+    }
+  };
+
   if (error) {
+    cleanup();
     throw new Error(
       error === "access_denied" ? "Spotify access was cancelled." : `Spotify login failed: ${error}`
     );
@@ -231,27 +254,26 @@ export async function handleCallback(): Promise<boolean> {
   const expectedState = sessionGet(STATE_KEY);
   const state = params.get("state");
 
-  if (!verifier || !expectedState || state !== expectedState) {
+  if (!verifier || !expectedState || !state || !equalStrings(state, expectedState)) {
+    cleanup();
     throw new Error("Login state did not match. Start the login again.");
   }
 
-  const tokens = await requestTokens({
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: redirectUri(),
-    client_id: getClientId(),
-    code_verifier: verifier,
-  });
-
-  saveTokens(tokens);
   try {
-    sessionStorage.removeItem(VERIFIER_KEY);
-    sessionStorage.removeItem(STATE_KEY);
-  } catch {
-    /* ignore */
+    const tokens = await requestTokens({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri(),
+      client_id: getClientId(),
+      code_verifier: verifier,
+    });
+
+    saveTokens(tokens);
+    window.history.replaceState({}, "", "/");
+    return true;
+  } finally {
+    cleanup();
   }
-  window.history.replaceState({}, "", "/");
-  return true;
 }
 
 function saveTokens(tokens: Tokens): void {
@@ -297,11 +319,41 @@ async function refreshTokens(tokens: Tokens): Promise<Tokens> {
   return refreshInFlight;
 }
 
-export async function getAccessToken(): Promise<string> {
+/** Only a 400/401 from the token endpoint means the grant is dead. Timeouts,
+ *  DNS failures, 429s and 5xx are transient and must not delete a still-valid
+ *  refresh token. */
+function isFatalAuthError(error: unknown): boolean {
+  return error instanceof SpotifyError && (error.status === 400 || error.status === 401);
+}
+
+/** Save only if storage still holds the refresh token we started from.
+ *  Another tab may have rotated it meanwhile; overwriting would resurrect
+ *  the dead token and lose the live one. */
+function saveTokensIfUnchanged(expectedRefreshToken: string | null, next: Tokens): void {
+  const current = readTokens();
+  if (current && current.refreshToken !== expectedRefreshToken) return;
+  saveTokens(next);
+}
+
+function logoutIfUnchanged(expectedRefreshToken: string | null): void {
+  const current = readTokens();
+  if (current && current.refreshToken !== expectedRefreshToken) return;
+  storageRemove(TOKEN_KEY);
+}
+
+/** If another tab refreshed successfully while we were failing, prefer its
+ *  tokens over erroring out. */
+function freshStoredAccessToken(exceptRefreshToken: string | null): string | null {
+  const stored = readTokens();
+  if (!stored || stored.refreshToken === exceptRefreshToken) return null;
+  return Date.now() < stored.expiresAt - 60_000 ? stored.accessToken : null;
+}
+
+export async function getAccessToken(options: { forceRefresh?: boolean } = {}): Promise<string> {
   const tokens = readTokens();
   if (!tokens) throw new SpotifyError("Connect Spotify to continue.", 401);
 
-  if (Date.now() < tokens.expiresAt - 60_000) return tokens.accessToken;
+  if (!options.forceRefresh && Date.now() < tokens.expiresAt - 60_000) return tokens.accessToken;
 
   try {
     const refreshed = await refreshTokens(tokens);
@@ -309,10 +361,12 @@ export async function getAccessToken(): Promise<string> {
       ...refreshed,
       refreshToken: refreshed.refreshToken ?? tokens.refreshToken,
     };
-    saveTokens(next);
-    return next.accessToken;
+    saveTokensIfUnchanged(tokens.refreshToken, next);
+    return freshStoredAccessToken(tokens.refreshToken) ?? next.accessToken;
   } catch (error) {
-    logout();
+    const otherTab = freshStoredAccessToken(tokens.refreshToken);
+    if (otherTab) return otherTab;
+    if (isFatalAuthError(error)) logoutIfUnchanged(tokens.refreshToken);
     throw error;
   }
 }
@@ -324,14 +378,22 @@ export function logout(): void {
 /* --------------------------------------------------------------------- api */
 
 async function spotifyFetch<T>(path: string): Promise<T> {
-  const token = await getAccessToken();
-  const response = await fetchWithTimeout(`${API_BASE}${path}`, {
+  let token = await getAccessToken();
+  let response = await fetchWithTimeout(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 
   if (response.status === 401) {
-    logout();
-    throw new SpotifyError("Spotify session expired. Connect again.", 401);
+    // Rejected despite the local expiry check (clock skew, revocation).
+    // Force one refresh and retry once instead of destroying the session
+    // on the first 401; getAccessToken logs out only on a fatal grant error.
+    token = await getAccessToken({ forceRefresh: true });
+    response = await fetchWithTimeout(`${API_BASE}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.status === 401) {
+      throw new SpotifyError("Spotify session expired. Connect again.", 401);
+    }
   }
   if (response.status === 429) {
     const retry = Number(response.headers.get("Retry-After") ?? "2");

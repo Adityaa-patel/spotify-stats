@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Dataset, Range } from "../types";
 import { RANGE_LABEL, formatListeningTime, formatNumber } from "../lib/format";
 import { getAccessToken } from "../lib/spotify";
@@ -48,6 +48,16 @@ function leaderboardValue(metric: LeaderboardMetric, value: number): string {
   return metric === "hours" ? formatListeningTime(value) : formatNumber(value);
 }
 
+/** URLs from the bot API are rendered as links; only ever allow Spotify https. */
+function safeSpotifyUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "open.spotify.com" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 export function Social({ dataset, range }: SocialProps) {
   const configured = botApiConfigured();
   const [me, setMe] = useState<SocialMe | null>(null);
@@ -68,6 +78,8 @@ export function Social({ dataset, range }: SocialProps) {
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const profileRequestRef = useRef(0);
+  const compareRequestRef = useRef(0);
 
   useEffect(() => {
     if (!configured || dataset.mode !== "live") return;
@@ -124,27 +136,36 @@ export function Social({ dataset, range }: SocialProps) {
 
   async function compare() {
     if (!token || !target) return;
+    const request = (compareRequestRef.current += 1);
     setComparing(true);
     setError(null);
     try {
-      setComparison(await fetchComparison(token, target, range));
+      const result = await fetchComparison(token, target, range);
+      if (request === compareRequestRef.current) setComparison(result);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Comparison failed.");
+      if (request === compareRequestRef.current) {
+        setError(caught instanceof Error ? caught.message : "Comparison failed.");
+      }
     } finally {
-      setComparing(false);
+      if (request === compareRequestRef.current) setComparing(false);
     }
   }
 
   async function openProfile(discordId: string) {
     if (!token) return;
+    const request = (profileRequestRef.current += 1);
     setViewedLoading(true);
     setError(null);
     try {
-      setViewed(await fetchUserProfile(token, discordId, range));
+      const profile = await fetchUserProfile(token, discordId, range);
+      // A slower earlier click must not overwrite the profile opened last.
+      if (request === profileRequestRef.current) setViewed(profile);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not load that profile.");
+      if (request === profileRequestRef.current) {
+        setError(caught instanceof Error ? caught.message : "Could not load that profile.");
+      }
     } finally {
-      setViewedLoading(false);
+      if (request === profileRequestRef.current) setViewedLoading(false);
     }
   }
 
@@ -187,7 +208,7 @@ export function Social({ dataset, range }: SocialProps) {
 
   async function submitShout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token || !viewed || !shout.trim()) return;
+    if (!token || !viewed || !shout.trim() || shoutBusy) return;
     setShoutBusy(true);
     setError(null);
     try {
@@ -321,17 +342,26 @@ export function Social({ dataset, range }: SocialProps) {
             {profile.topTrack} · {profile.genre} · {profile.age}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            {profile.topArtists.map((artist) => (
-              <a
-                key={artist.name}
-                href={artist.url}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-full border border-line px-3 py-1 text-[11px] text-muted transition-colors hover:border-paper/30 hover:text-paper"
-              >
-                {artist.name}
-              </a>
-            ))}
+            {profile.topArtists.map((artist) => {
+              const href = safeSpotifyUrl(artist.url);
+              const className =
+                "rounded-full border border-line px-3 py-1 text-[11px] text-muted transition-colors hover:border-paper/30 hover:text-paper";
+              return href ? (
+                <a
+                  key={artist.name}
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={className}
+                >
+                  {artist.name}
+                </a>
+              ) : (
+                <span key={artist.name} className={className}>
+                  {artist.name}
+                </span>
+              );
+            })}
           </div>
           {profile.albums.length > 0 && (
             <div className="mt-4 border-t border-line pt-3">
@@ -469,6 +499,7 @@ export function Social({ dataset, range }: SocialProps) {
                     id="shout-input"
                     value={shout}
                     onChange={(event) => setShout(event.target.value)}
+                    disabled={shoutBusy}
                     maxLength={140}
                     placeholder="Leave a shout…"
                     className="min-w-0 flex-1 rounded-md border border-line bg-ink/70 px-2 py-1.5 text-[11.5px] text-paper placeholder:text-dim"
@@ -664,14 +695,18 @@ export function Social({ dataset, range }: SocialProps) {
             <li key={`${track.name}:${index}`} className="flex items-center gap-3">
               <span className="w-4 text-right font-mono text-[10px] text-dim">{index + 1}</span>
               <Artwork src={track.image} alt={`${track.name} cover`} size={28} />
-              <a
-                href={track.url}
-                target="_blank"
-                rel="noreferrer"
-                className="min-w-0 flex-1 truncate text-[12px] text-paper hover:text-[var(--accent)]"
-              >
-                {track.name}
-              </a>
+              {safeSpotifyUrl(track.url) ? (
+                <a
+                  href={safeSpotifyUrl(track.url) as string}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-w-0 flex-1 truncate text-[12px] text-paper hover:text-[var(--accent)]"
+                >
+                  {track.name}
+                </a>
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-[12px] text-paper">{track.name}</span>
+              )}
               <span className="truncate text-[10.5px] text-muted">{track.artist}</span>
             </li>
           ))}

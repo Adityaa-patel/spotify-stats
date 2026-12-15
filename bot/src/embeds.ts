@@ -16,12 +16,23 @@ import {
 
 const FOOTER = { text: "spotify-stats" };
 
+/** Only ever markdown-link to open.spotify.com over https. */
+function spotifyLink(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" && parsed.hostname === "open.spotify.com") return url;
+  } catch {
+    /* fall through */
+  }
+  return "https://open.spotify.com";
+}
+
 function trackLine(track: Track, index: number): string {
-  return `${index + 1}. [${escapeMarkdown(track.name)}](${track.url}) · ${escapeMarkdown(track.artist)}`;
+  return `${index + 1}. [${escapeMarkdown(track.name)}](${spotifyLink(track.url)}) · ${escapeMarkdown(track.artist)}`;
 }
 
 function artistLine(artist: Artist, index: number): string {
-  return `${index + 1}. [${escapeMarkdown(artist.name)}](${artist.url})`;
+  return `${index + 1}. [${escapeMarkdown(artist.name)}](${spotifyLink(artist.url)})`;
 }
 
 export interface StatsInput {
@@ -50,7 +61,7 @@ export function statsEmbed(input: StatsInput): EmbedBuilder {
   if (top?.image) embed.setThumbnail(top.image);
 
   embed.addFields(
-    { name: "Top genre", value: truncate(input.genre, 80), inline: true },
+    { name: "Top genre", value: truncate(escapeMarkdown(input.genre), 80), inline: true },
     { name: "Listening age", value: String(input.age), inline: true },
     {
       name: "Obscurity",
@@ -132,7 +143,7 @@ export function historyEmbed(name: string, range: Range, summary: HistorySummary
 
   embed.addFields(
     {
-      name: "Streaks",
+      name: "Streaks (all-time)",
       value: `Current **${summary.currentStreak}d** · longest **${summary.longestStreak}d**`,
     },
     {
@@ -208,7 +219,7 @@ export function recentEmbed(items: Array<{ track: Track; playedAt: number }>): E
       .slice(0, 12)
       .map(
         (item) =>
-          `[${escapeMarkdown(item.track.name)}](${item.track.url}) · ${escapeMarkdown(item.track.artist)} · ${discordRelative(item.playedAt)}`
+          `[${escapeMarkdown(item.track.name)}](${spotifyLink(item.track.url)}) · ${escapeMarkdown(item.track.artist)} · ${discordRelative(item.playedAt)}`
       )
       .join("\n")
       .slice(0, 4096)
@@ -225,7 +236,7 @@ export function nowPlayingEmbed(item: { track: Track; playedAt: number } | undef
   return embed
     .setTitle("Last played")
     .setDescription(
-      `**[${escapeMarkdown(item.track.name)}](${item.track.url})**\n${escapeMarkdown(item.track.artist)} · ${discordRelative(item.playedAt)}`
+      `**[${escapeMarkdown(item.track.name)}](${spotifyLink(item.track.url)})**\n${escapeMarkdown(item.track.artist)} · ${discordRelative(item.playedAt)}`
     );
 }
 
@@ -305,9 +316,9 @@ export function compareEmbed(
     .setTimestamp();
 
   embed.addFields(
-    { name: "Shared artists", value: result.sharedArtists.length ? truncate(result.sharedArtists.join(", "), 1024) : "none" },
-    { name: "Shared tracks", value: result.sharedTracks.length ? truncate(result.sharedTracks.join(", "), 1024) : "none" },
-    { name: "Shared genres", value: result.sharedGenres.length ? truncate(result.sharedGenres.join(", "), 1024) : "none" }
+    { name: "Shared artists", value: result.sharedArtists.length ? truncate(result.sharedArtists.map((value) => escapeMarkdown(value)).join(", "), 1024) : "none" },
+    { name: "Shared tracks", value: result.sharedTracks.length ? truncate(result.sharedTracks.map((value) => escapeMarkdown(value)).join(", "), 1024) : "none" },
+    { name: "Shared genres", value: result.sharedGenres.length ? truncate(result.sharedGenres.map((value) => escapeMarkdown(value)).join(", "), 1024) : "none" }
   );
 
   return embed;
@@ -356,7 +367,7 @@ export function lovedEmbed(name: string, tracks: LovedTrack[]): EmbedBuilder {
     tracks
       .map(
         (track) =>
-          `[${escapeMarkdown(track.name)}](${track.url}) · ${escapeMarkdown(track.artist)} · ${discordRelative(track.lovedAt)}`
+          `[${escapeMarkdown(track.name)}](${spotifyLink(track.url)}) · ${escapeMarkdown(track.artist)} · ${discordRelative(track.lovedAt)}`
       )
       .join("\n")
       .slice(0, 4096)
@@ -428,7 +439,7 @@ export function recommendEmbed(genre: string, artists: Artist[]): EmbedBuilder {
     artists
       .map(
         (artist, index) =>
-          `**${index + 1}.** [${escapeMarkdown(artist.name)}](${artist.url})${
+          `**${index + 1}.** [${escapeMarkdown(artist.name)}](${spotifyLink(artist.url)})${
             artist.genres.length ? ` · ${escapeMarkdown(artist.genres.slice(0, 2).join(", "))}` : ""
           }`
       )

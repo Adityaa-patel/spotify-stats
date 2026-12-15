@@ -21,4 +21,20 @@ describe("createSealer", () => {
     expect(createSealer("two").open(sealed)).toBeNull();
     expect(createSealer("one").open("enc1:bad")).toBeNull();
   });
+
+  it("refuses plain payloads once a key is configured", () => {
+    const plain = createSealer(null).seal({ secret: 1 });
+    expect(createSealer("key").open(plain)).toBeNull();
+  });
+
+  it("reseals plain payloads into enc1 form", () => {
+    const plain = createSealer(null).seal({ secret: 42 });
+    const sealer = createSealer("key");
+    const resealed = sealer.reseal(plain);
+    expect(resealed?.startsWith("enc1:")).toBe(true);
+    expect(sealer.open<{ secret: number }>(resealed as string)?.secret).toBe(42);
+    // Already-sealed payloads pass through; garbage does not.
+    expect(sealer.reseal(resealed as string)).toBe(resealed);
+    expect(sealer.reseal("nonsense")).toBeNull();
+  });
 });

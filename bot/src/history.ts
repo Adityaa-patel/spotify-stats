@@ -44,8 +44,10 @@ export interface HistorySummary {
 }
 
 function dayNumber(timestamp: number): number {
+  // Day key from UTC components of the local date (see web history.ts):
+  // flooring a local-midnight epoch shifts labels a day early east of UTC.
   const date = new Date(timestamp);
-  return Math.floor(new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() / DAY);
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY);
 }
 
 export function dateFromDayNumber(day: number): Date {

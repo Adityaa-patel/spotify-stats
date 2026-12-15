@@ -84,8 +84,11 @@ function cutoffFor(range: Range): number {
 }
 
 function dayNumber(timestamp: number): number {
+  // Day key from UTC components of the local date. Flooring a local-midnight
+  // epoch (the old version) shifts labels a day early east of UTC when
+  // dateFromDayNumber reads the quotient back as a UTC date.
   const date = new Date(timestamp);
-  return Math.floor(new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() / DAY);
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY);
 }
 
 function dateFromDayNumber(day: number): Date {

@@ -6,12 +6,13 @@ import {
 } from "./config";
 import { createSealer } from "./crypto";
 import {
-  clearAccountData,
   consumeState,
   createState,
   getUser,
+  getUserBySpotifyId,
+  linkUser,
+  listSecrets,
   updateUserSecret,
-  upsertUser,
 } from "./db";
 import type {
   Artist,
@@ -27,7 +28,10 @@ const API = "https://api.spotify.com/v1";
 const SCOPES = ["user-top-read", "user-read-recently-played", "user-read-private"];
 
 const sealer = createSealer(config.tokenKey);
-const cache = new Map<string, { expiresAt: number; value: unknown }>();
+type CacheEntry =
+  | { expiresAt: number; value: unknown }
+  | { expiresAt: number; promise: Promise<unknown> };
+const cache = new Map<string, CacheEntry>();
 
 export class SpotifyApiError extends Error {
   status: number;
@@ -156,20 +160,95 @@ export async function completeLink(code: string, state: string): Promise<Spotify
   });
 
   const profile = await fetchProfile(tokens.accessToken);
-  const existing = getUser(discordId);
-  if (existing && existing.spotifyId !== profile.id) {
-    // Keep Discord-level social data, but do not mix two Spotify accounts' plays.
-    clearAccountData(discordId);
+
+  const clash = getUserBySpotifyId(profile.id);
+  if (clash && clash.discordId !== discordId) {
+    throw new SpotifyApiError(
+      "That Spotify account is already linked to a different Discord account.",
+      409
+    );
   }
-  upsertUser(discordId, profile.id, profile.displayName, sealer.seal(tokens));
+
+  const existing = getUser(discordId);
+  // Keep Discord-level social data, but do not mix two Spotify accounts'
+  // plays. Clear + upsert run in one transaction (linkUser). The clash
+  // check above happens first, so a refused link never wipes history.
+  linkUser(
+    discordId,
+    profile.id,
+    profile.displayName,
+    sealer.seal(tokens),
+    Boolean(existing && existing.spotifyId !== profile.id)
+  );
   clearCache(discordId);
   return profile;
+}
+
+/** Consume (invalidate) a pending link state without completing it. */
+export function discardState(state: string): void {
+  consumeState(state);
+}
+
+/** Re-seal any legacy plain-text secrets now that a TOKEN_KEY is set.
+ *  Returns how many rows were migrated. Safe to run on every startup. */
+export function migratePlainSecrets(): number {
+  if (!sealer.hasKey) return 0;
+  let migrated = 0;
+  for (const { discordId, secret } of listSecrets()) {
+    if (!secret.startsWith("plain:")) continue;
+    const resealed = sealer.reseal(secret);
+    if (resealed && resealed !== secret && updateUserSecret(discordId, secret, resealed)) {
+      migrated += 1;
+    }
+  }
+  return migrated;
 }
 
 export function clearCache(discordId: string): void {
   for (const key of [...cache.keys()]) {
     if (key.startsWith(`${discordId}:`)) cache.delete(key);
   }
+}
+
+const refreshInFlight = new Map<string, Promise<Tokens>>();
+
+/** Single-flight refresh per user, saved compare-and-swap style: concurrent
+ *  commands (or /top's parallel tracks+artists) share one token request, and
+ *  the result is only written back if the stored secret is still the one we
+ *  refreshed from — an unlink/relink in between wins. */
+function refreshTokensFor(user: { discordId: string; spotifyId: string; secret: string }, tokens: Tokens): Promise<Tokens> {
+  const existing = refreshInFlight.get(user.discordId);
+  if (existing) return existing;
+
+  const task = (async (): Promise<Tokens> => {
+    const refreshed = await requestTokens({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refreshToken as string,
+    });
+    const next: Tokens = {
+      ...refreshed,
+      refreshToken: refreshed.refreshToken ?? tokens.refreshToken,
+    };
+
+    if (updateUserSecret(user.discordId, user.secret, sealer.seal(next))) {
+      return next;
+    }
+
+    // Secret changed under us. Same Spotify account (a parallel refresh by
+    // another path) is fine to adopt; a different account is not ours.
+    const current = getUser(user.discordId);
+    if (!current || current.spotifyId !== user.spotifyId) {
+      throw new NotLinkedError("Spotify session expired. Run /link again.");
+    }
+    const currentTokens = sealer.open<Tokens>(current.secret);
+    if (currentTokens && Date.now() < currentTokens.expiresAt - 60_000) return currentTokens;
+    return next;
+  })().finally(() => {
+    refreshInFlight.delete(user.discordId);
+  });
+
+  refreshInFlight.set(user.discordId, task);
+  return task;
 }
 
 async function getTokens(discordId: string): Promise<Tokens> {
@@ -185,16 +264,7 @@ async function getTokens(discordId: string): Promise<Tokens> {
   }
 
   try {
-    const refreshed = await requestTokens({
-      grant_type: "refresh_token",
-      refresh_token: tokens.refreshToken,
-    });
-    const next: Tokens = {
-      ...refreshed,
-      refreshToken: refreshed.refreshToken ?? tokens.refreshToken,
-    };
-    updateUserSecret(discordId, sealer.seal(next));
-    return next;
+    return await refreshTokensFor(user, tokens);
   } catch (error) {
     if (error instanceof SpotifyApiError) {
       if (error.message.toLowerCase().includes("invalid_client")) {
@@ -296,7 +366,7 @@ function normalizeTrack(track: ApiTrack): Track {
     artistId: track.artists[0]?.id ?? "unknown",
     album: track.album.name,
     image: imageOf(track.album.images),
-    url: track.external_urls?.spotify ?? `https://open.spotify.com/track/${track.id}`,
+    url: spotifyUrl(track.external_urls?.spotify, `https://open.spotify.com/track/${track.id}`),
     releaseYear: yearOf(track.album.release_date),
     durationMs: track.duration_ms ?? 0,
     popularity: track.popularity ?? 0,
@@ -308,7 +378,7 @@ function normalizeArtist(artist: ApiArtist): Artist {
     id: artist.id,
     name: artist.name,
     image: imageOf(artist.images),
-    url: artist.external_urls?.spotify ?? `https://open.spotify.com/artist/${artist.id}`,
+    url: spotifyUrl(artist.external_urls?.spotify, `https://open.spotify.com/artist/${artist.id}`),
     genres: artist.genres ?? [],
     popularity: artist.popularity ?? 0,
   };
@@ -321,18 +391,49 @@ export interface TopData {
 
 function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value as T);
-  return load().then((value) => {
-    cache.set(key, { expiresAt: Date.now() + ttlMs, value });
-    return value;
-  });
+  if (hit && hit.expiresAt > Date.now()) {
+    // Dedupe concurrent loads too, not just completed ones.
+    return "value" in hit ? Promise.resolve(hit.value as T) : (hit.promise as Promise<T>);
+  }
+
+  const promise = load()
+    .then((value) => {
+      cache.set(key, { expiresAt: Date.now() + ttlMs, value });
+      return value;
+    })
+    .catch((error: unknown) => {
+      cache.delete(key);
+      throw error;
+    });
+  cache.set(key, { expiresAt: Date.now() + ttlMs, promise });
+  return promise;
+}
+
+const RANGES = new Set<string>(["short_term", "medium_term", "long_term"]);
+
+function assertRange(range: Range): Range {
+  if (!RANGES.has(range)) throw new SpotifyApiError("Invalid range.", 400);
+  return range;
+}
+
+function spotifyUrl(value: string | undefined, fallback: string): string {
+  if (value) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === "https:" && parsed.hostname === "open.spotify.com") return value;
+    } catch {
+      /* fall through to the constructed URL */
+    }
+  }
+  return fallback;
 }
 
 export function getTop(discordId: string, range: Range): Promise<TopData> {
-  return cached(`${discordId}:top:${range}`, 60_000, async () => {
+  const validRange = assertRange(range);
+  return cached(`${discordId}:top:${validRange}`, 60_000, async () => {
     const [tracks, artists] = await Promise.all([
-      spotifyFetch<TopTracks>(discordId, `/me/top/tracks?limit=50&time_range=${range}`),
-      spotifyFetch<TopArtists>(discordId, `/me/top/artists?limit=50&time_range=${range}`),
+      spotifyFetch<TopTracks>(discordId, `/me/top/tracks?limit=50&time_range=${encodeURIComponent(validRange)}`),
+      spotifyFetch<TopArtists>(discordId, `/me/top/artists?limit=50&time_range=${encodeURIComponent(validRange)}`),
     ]);
 
     return {
@@ -379,7 +480,9 @@ export function getProfile(discordId: string): Promise<SpotifyProfile> {
 }
 
 export function searchArtists(discordId: string, query: string, limit = 10): Promise<Artist[]> {
-  return cached(`search:${query}:${limit}`, 5 * 60_000, async () => {
+  // Keyed per user: the loader spends the caller's token, so one user's
+  // cached results must never be served to another (possibly dead) token.
+  return cached(`search:${discordId}:${query}:${limit}`, 5 * 60_000, async () => {
     const data = await spotifyFetch<SearchArtists>(
       discordId,
       `/search?type=artist&limit=${limit}&q=${encodeURIComponent(query)}`

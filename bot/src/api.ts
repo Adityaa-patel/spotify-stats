@@ -23,7 +23,13 @@ import {
 import { summarizeHistory, weeklyChart } from "./history";
 import { compareTaste } from "./social";
 import { listeningAge, obscurity, topGenre } from "./stats";
-import { getRecent, getTop, recentToPlayRows } from "./spotify";
+import {
+  getRecent,
+  getTop,
+  NotLinkedError,
+  recentToPlayRows,
+  SpotifyApiError,
+} from "./spotify";
 import type { Range, UserRow } from "./types";
 
 class ApiError extends Error {
@@ -38,7 +44,39 @@ const RANGES = new Set<Range>(["short_term", "medium_term", "long_term"]);
 const METRICS = new Set<LeaderboardMetric>(["scrobbles", "hours", "loved"]);
 
 const tokenCache = new Map<string, { spotifyId: string; name: string; expiresAt: number }>();
+const negativeTokenCache = new Map<string, number>();
+const verifyInFlight = new Map<
+  string,
+  Promise<{ spotifyId: string; name: string }>
+>();
 const rateLimits = new Map<string, { count: number; resetAt: number }>();
+const authAttempts = new Map<string, { count: number; resetAt: number }>();
+
+const VERIFY_TTL_MS = 60_000;
+const NEGATIVE_TTL_MS = 60_000;
+
+function checkWindow(
+  buckets: Map<string, { count: number; resetAt: number }>,
+  key: string,
+  limit: number,
+  windowMs: number,
+  message: string
+): void {
+  const now = Date.now();
+  const entry = buckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+  } else if (entry.count >= limit) {
+    throw new ApiError(message, 429);
+  } else {
+    entry.count += 1;
+  }
+  if (buckets.size > 1000) {
+    for (const [name, value] of buckets) {
+      if (value.resetAt <= now) buckets.delete(name);
+    }
+  }
+}
 
 function applyCors(request: IncomingMessage, response: ServerResponse): void {
   const origin = request.headers.origin;
@@ -95,42 +133,72 @@ async function verifySpotifyToken(token: string): Promise<{ spotifyId: string; n
     return { spotifyId: cached.spotifyId, name: cached.name };
   }
 
-  const response = await fetch("https://api.spotify.com/v1/me", {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (response.status === 401) throw new ApiError("Spotify session expired.", 401);
-  if (!response.ok) throw new ApiError("Could not verify the Spotify token.", 401);
-
-  const data = (await response.json()) as { id: string; display_name?: string };
-  const name = data.display_name?.trim() || "Spotify listener";
-  tokenCache.set(hash, { spotifyId: data.id, name, expiresAt: Date.now() + 5 * 60_000 });
-  if (tokenCache.size > 500) {
-    const oldest = tokenCache.keys().next().value;
-    if (oldest) tokenCache.delete(oldest);
+  const negativeUntil = negativeTokenCache.get(hash);
+  if (negativeUntil && negativeUntil > Date.now()) {
+    throw new ApiError("Spotify session expired.", 401);
   }
-  return { spotifyId: data.id, name };
+
+  const inFlight = verifyInFlight.get(hash);
+  if (inFlight) return inFlight;
+
+  const task = (async (): Promise<{ spotifyId: string; name: string }> => {
+    const response = await fetch("https://api.spotify.com/v1/me", {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 401) {
+      // Remember bogus tokens briefly so a flood of random Bearer values
+      // cannot turn this endpoint into an unauthenticated Spotify proxy.
+      negativeTokenCache.set(hash, Date.now() + NEGATIVE_TTL_MS);
+      throw new ApiError("Spotify session expired.", 401);
+    }
+    if (response.status === 429) {
+      throw new ApiError("Spotify is rate limited right now. Try again shortly.", 429);
+    }
+    if (!response.ok) throw new ApiError("Could not verify the Spotify token.", 503);
+
+    const data = (await response.json()) as { id: string; display_name?: string };
+    const name = data.display_name?.trim() || "Spotify listener";
+    negativeTokenCache.delete(hash);
+    tokenCache.set(hash, { spotifyId: data.id, name, expiresAt: Date.now() + VERIFY_TTL_MS });
+    if (tokenCache.size > 500) {
+      const oldest = tokenCache.keys().next().value;
+      if (oldest) tokenCache.delete(oldest);
+    }
+    return { spotifyId: data.id, name };
+  })().finally(() => {
+    verifyInFlight.delete(hash);
+  });
+
+  verifyInFlight.set(hash, task);
+  return task;
 }
 
 function checkRate(spotifyId: string): void {
-  const now = Date.now();
-  const entry = rateLimits.get(spotifyId);
-  if (!entry || entry.resetAt <= now) {
-    rateLimits.set(spotifyId, { count: 1, resetAt: now + 60_000 });
-    return;
-  }
-  if (entry.count >= 60) throw new ApiError("Too many requests. Slow down for a minute.", 429);
-  entry.count += 1;
+  checkWindow(rateLimits, spotifyId, 60, 60_000, "Too many requests. Slow down for a minute.");
 }
 
 function rangeFrom(url: URL): Range {
-  const value = url.searchParams.get("range") ?? "medium_term";
-  return RANGES.has(value as Range) ? (value as Range) : "medium_term";
+  const value = url.searchParams.get("range");
+  if (value === null) return "medium_term";
+  if (!RANGES.has(value as Range)) throw new ApiError("Invalid range.", 400);
+  return value as Range;
 }
 
 function metricFrom(url: URL): LeaderboardMetric {
-  const value = url.searchParams.get("metric") ?? "scrobbles";
-  return METRICS.has(value as LeaderboardMetric) ? (value as LeaderboardMetric) : "scrobbles";
+  const value = url.searchParams.get("metric");
+  if (value === null) return "scrobbles";
+  if (!METRICS.has(value as LeaderboardMetric)) throw new ApiError("Invalid metric.", 400);
+  return value as LeaderboardMetric;
+}
+
+function pathParam(url: URL, prefix: string): string {
+  const raw = url.pathname.slice(prefix.length);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new ApiError("Malformed user id.", 400);
+  }
 }
 
 async function profileFor(user: UserRow, range: Range) {
@@ -219,6 +287,16 @@ export async function handleSocialApi(
     const token = header.slice(7).trim();
     if (!token) throw new ApiError("Missing Spotify token.", 401);
 
+    // Pre-auth budget per IP, checked before any upstream Spotify call, so
+    // random-token floods cannot use this endpoint as a proxy.
+    checkWindow(
+      authAttempts,
+      request.socket.remoteAddress ?? "unknown",
+      300,
+      60_000,
+      "Too many sign-in attempts. Slow down for a minute."
+    );
+
     const identity = await verifySpotifyToken(token);
     checkRate(identity.spotifyId);
     const self = getUserBySpotifyId(identity.spotifyId);
@@ -233,6 +311,8 @@ export async function handleSocialApi(
     }
 
     if (url.pathname === "/api/social/leaderboard" && request.method === "GET") {
+      // Any valid Spotify token is not enough to list linked users.
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
       const metric = metricFrom(url);
       const rows = leaderboard(metric, 10).map((row) => ({
         name: getUser(row.discordId)?.displayName ?? "Unknown listener",
@@ -243,7 +323,8 @@ export async function handleSocialApi(
     }
 
     if (url.pathname === "/api/social/users" && request.method === "GET") {
-      const following = new Set(self ? listFollowing(self.discordId) : []);
+      if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
+      const following = new Set(listFollowing(self.discordId));
       const users = listUsers().map((user) => ({
         discordId: user.discordId,
         displayName: user.displayName,
@@ -255,7 +336,7 @@ export async function handleSocialApi(
     }
 
     if (url.pathname.startsWith("/api/social/profile/") && request.method === "GET") {
-      const targetId = decodeURIComponent(url.pathname.slice("/api/social/profile/".length));
+      const targetId = pathParam(url, "/api/social/profile/");
       if (!targetId) throw new ApiError("Missing user id.", 400);
       if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
       const target = getUser(targetId);
@@ -271,7 +352,7 @@ export async function handleSocialApi(
     }
 
     if (url.pathname.startsWith("/api/social/follow/") && request.method === "POST") {
-      const targetId = decodeURIComponent(url.pathname.slice("/api/social/follow/".length));
+      const targetId = pathParam(url, "/api/social/follow/");
       if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
       if (!targetId || targetId === self.discordId) throw new ApiError("Invalid follow target.", 400);
       if (!getUser(targetId)) throw new ApiError("That user is not linked.", 404);
@@ -281,7 +362,7 @@ export async function handleSocialApi(
     }
 
     if (url.pathname.startsWith("/api/social/unfollow/") && request.method === "POST") {
-      const targetId = decodeURIComponent(url.pathname.slice("/api/social/unfollow/".length));
+      const targetId = pathParam(url, "/api/social/unfollow/");
       if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
       if (!targetId || targetId === self.discordId) throw new ApiError("Invalid follow target.", 400);
       unfollow(self.discordId, targetId);
@@ -290,7 +371,7 @@ export async function handleSocialApi(
     }
 
     if (url.pathname.startsWith("/api/social/shout/") && request.method === "POST") {
-      const targetId = decodeURIComponent(url.pathname.slice("/api/social/shout/".length));
+      const targetId = pathParam(url, "/api/social/shout/");
       if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
       if (!targetId || targetId === self.discordId) throw new ApiError("Invalid shout target.", 400);
       const target = getUser(targetId);
@@ -365,7 +446,7 @@ export async function handleSocialApi(
     }
 
     if (url.pathname.startsWith("/api/social/compare/") && request.method === "GET") {
-      const targetId = decodeURIComponent(url.pathname.slice("/api/social/compare/".length));
+      const targetId = pathParam(url, "/api/social/compare/");
       if (!targetId) throw new ApiError("Missing user id.", 400);
 
       if (!self) throw new ApiError("This Spotify account is not linked in Discord yet.", 403);
@@ -393,6 +474,14 @@ export async function handleSocialApi(
   } catch (error) {
     if (error instanceof ApiError) {
       sendJson(response, error.status, { error: error.message });
+      return;
+    }
+    if (error instanceof NotLinkedError) {
+      sendJson(response, 403, { error: error.message });
+      return;
+    }
+    if (error instanceof SpotifyApiError) {
+      sendJson(response, error.status === 429 ? 429 : 502, { error: error.message });
       return;
     }
     console.error("[api] social request failed", error);
